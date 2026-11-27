@@ -53,6 +53,12 @@ final class PlayerService {
             if !self.library.queue.isEmpty {
                 self.load(min(max(0, self.library.queuePos), self.library.queue.count - 1), autoPlay: false)
             }
+            // 早先导入的 FLAC 没读到标签（歌手变成了曲目编号）：修一次
+            if await self.library.repairTags() > 0, let cur = self.current {
+                self.current = self.library.byId(cur.id)
+                self.reloadLyrics()
+                self.updateNowPlaying()
+            }
             self.startBackgroundJobs()
             self.loudnessJob()
         }

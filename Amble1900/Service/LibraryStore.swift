@@ -20,6 +20,7 @@ private struct LibraryData: Codable {
     var specStyle = 6
     var artistTried: [String] = []
     var skinMode = "auto"
+    var tagFix = 0
 
     init() {}
 
@@ -40,6 +41,7 @@ private struct LibraryData: Codable {
         specStyle = try c.decodeIfPresent(Int.self, forKey: .specStyle) ?? 6
         artistTried = try c.decodeIfPresent([String].self, forKey: .artistTried) ?? []
         skinMode = try c.decodeIfPresent(String.self, forKey: .skinMode) ?? "auto"
+        tagFix = try c.decodeIfPresent(Int.self, forKey: .tagFix) ?? 0
     }
 }
 
@@ -96,6 +98,7 @@ final class LibraryStore {
     @ObservationIgnored let dirs = LibraryDirs.shared
     @ObservationIgnored private var index: [String: Int] = [:]
     @ObservationIgnored private var artistTried: [String] = []
+    @ObservationIgnored private var tagFix = 0 // 已经做过的标签修复版本
     @ObservationIgnored private var artistFiles = Set<String>() // artists/ 下已有的照片文件名
     private var file: URL { dirs.base.appendingPathComponent("library.json") }
 
@@ -124,6 +127,7 @@ final class LibraryStore {
         specOn = d.specOn
         specStyle = max(0, min(6, d.specStyle))
         artistTried = d.artistTried
+        tagFix = d.tagFix
         skinMode = ["auto", "vinyl", "silver"].contains(d.skinMode) ? d.skinMode : "auto"
     }
 
@@ -144,6 +148,7 @@ final class LibraryStore {
         d.specStyle = specStyle
         d.artistTried = artistTried
         d.skinMode = skinMode
+        d.tagFix = tagFix
         if let data = try? JSONEncoder().encode(d) {
             try? data.write(to: file, options: .atomic)
         }
@@ -523,6 +528,40 @@ final class LibraryStore {
         return result
     }
 
+    /// 修复早先导入时没读到的标签（只做一次）：FLAC 重新读标签和内嵌封面；
+    /// 歌手是纯数字的（文件名里的曲目编号被当成了歌手）改成「未知歌手」。返回改了几首
+    @MainActor
+    func repairTags() async -> Int {
+        guard tagFix < 1 else { return 0 }
+        let list = songs
+        let dirs = self.dirs
+        let fixed: [Song] = await Task.detached {
+            var out: [Song] = []
+            for var s in list {
+                let old = s
+                if s.format == "FLAC", let t = FlacTags.read(dirs.music.appendingPathComponent(s.fileName)) {
+                    Importer.applyFlac(t, to: &s, dirs: dirs)
+                }
+                if isTrackNumber(s.artist) {
+                    s.artist = guessFromFileName(s.sourceName).artist
+                }
+                if s != old {
+                    // 名字改对了，之前没找到的歌词、封面再找一次
+                    if s.lrc.isEmpty { s.lyricsTried = false }
+                    if s.cover.isEmpty { s.artTried = false }
+                    out.append(s)
+                }
+            }
+            return out
+        }.value
+        for s in fixed {
+            update(s.id) { $0 = s }
+        }
+        tagFix = 1
+        save()
+        return fixed.count
+    }
+
     /// Documents 里有没有待导入的文件
     func inboxCount() -> Int {
         let r = Importer.collect([dirs.inbox])
@@ -646,15 +685,14 @@ enum Importer {
         let durMs = af.processingFormat.sampleRate > 0
             ? Double(af.length) / af.processingFormat.sampleRate * 1000 : 0
 
-        // 默认用文件名；"歌手 - 歌名.mp3" 这种命名能拆出歌手
-        var title = (src.lastPathComponent as NSString).deletingPathExtension
-        var artist = UNKNOWN_ARTIST
-        if let r = title.range(of: " - ") {
-            artist = String(title[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-            title = String(title[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+        // 默认用文件名；"歌手 - 歌名.mp3" 这种命名能拆出歌手，开头的曲目编号去掉
+        let guess = guessFromFileName(src.lastPathComponent)
+        var song = Song(id: String(id), fileName: fileName, sourceName: src.lastPathComponent, title: guess.title,
+                        artist: guess.artist, album: "", duration: durMs, format: ext.uppercased(), size: fileSize(dest))
+        // FLAC 的标签系统读不到，自己读
+        if ext == "flac", let t = FlacTags.read(dest) {
+            applyFlac(t, to: &song, dirs: dirs)
         }
-        var song = Song(id: String(id), fileName: fileName, sourceName: src.lastPathComponent, title: title,
-                        artist: artist, album: "", duration: durMs, format: ext.uppercased(), size: fileSize(dest))
 
         let asset = AVURLAsset(url: dest)
         if let meta = try? await asset.load(.commonMetadata) {
@@ -670,13 +708,31 @@ enum Importer {
         }
         // 内嵌歌词（MP3 的 USLT、M4A 的 ©lyr）
         let embedded: String? = try? await asset.load(.lyrics)
-        if let text = embedded, !Lyrics.parse(text).isEmpty {
+        if song.lrc.isEmpty, let text = embedded, !Lyrics.parse(text).isEmpty {
             let name = "\(id).lrc"
             if (try? text.data(using: .utf8)?.write(to: dirs.lyrics.appendingPathComponent(name))) != nil {
                 song.lrc = name
             }
         }
         return song
+    }
+
+    /// 用 FLAC 标签填歌名、歌手、专辑、封面（没有封面或封面不是手动换的才用内嵌图）、内嵌歌词
+    static func applyFlac(_ t: FlacTags, to song: inout Song, dirs: LibraryDirs) {
+        if !t.title.isEmpty { song.title = t.title }
+        if !t.artist.isEmpty { song.artist = t.artist }
+        if !t.album.isEmpty { song.album = t.album }
+        if song.cover.isEmpty, let data = t.picture, let img = UIImage(data: data),
+           let made = saveCover(img, name: "\(song.id).jpg", dirs: dirs) {
+            song.cover = made.0
+            song.color = made.1
+        }
+        if song.lrc.isEmpty, !t.lyrics.isEmpty, !Lyrics.parse(t.lyrics).isEmpty {
+            let name = "\(song.id).lrc"
+            if (try? t.lyrics.data(using: .utf8)?.write(to: dirs.lyrics.appendingPathComponent(name))) != nil {
+                song.lrc = name
+            }
+        }
     }
 
     private static func string(_ meta: [AVMetadataItem], _ id: AVMetadataIdentifier) async -> String? {

@@ -58,13 +58,13 @@ struct LibraryTab: View {
                     Button { importInbox() } label: {
                         Label(inboxCount > 0 ? "从文件共享导入（\(inboxCount) 个文件）" : "从文件共享导入", systemImage: "externaldrive.badge.plus")
                     }
-                    Button { ui.mainSheet = .effects } label: { Label("音效", systemImage: "slider.vertical.3") }
+                    Button { ui.mainSheet = .effects } label: { Label("音效", systemImage: "dial.medium") }
                     Picker(selection: Binding(get: { player.library.skinMode }, set: { player.setSkin($0) })) {
                         ForEach(Skin.modes.indices, id: \.self) { i in
                             Text(Skin.names[i]).tag(Skin.modes[i])
                         }
                     } label: {
-                        Label("皮肤", systemImage: "paintpalette")
+                        Label("皮肤", systemImage: "circle.lefthalf.filled")
                     }
                     .pickerStyle(.menu)
                 } label: {

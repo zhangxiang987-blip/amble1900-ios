@@ -111,7 +111,7 @@ struct PlayerView: View {
                     }
                 }
             } label: {
-                Image(systemName: "paintpalette").font(.title3).frame(width: 44, height: 44)
+                Image(systemName: "circle.lefthalf.filled").font(.title3).frame(width: 44, height: 44)
             }
             Menu {
                 if let s {
@@ -128,7 +128,7 @@ struct PlayerView: View {
                                                         songIds: s.album.isEmpty ? [s.id] : ids))
                     } label: { Label("更换封面", systemImage: "photo") }
                 }
-                Button { ui.playerSheet = .effects } label: { Label("音效", systemImage: "slider.vertical.3") }
+                Button { ui.playerSheet = .effects } label: { Label("音效", systemImage: "dial.medium") }
                 Picker(selection: Binding(get: { player.library.specStyle },
                                           set: { player.setSpectrum(on: true, style: $0) })) {
                     ForEach(0..<Spectrum.styles.count, id: \.self) { i in
@@ -174,7 +174,7 @@ struct PlayerView: View {
                 Spacer(minLength: 0)
                 if let s {
                     Button { ui.playerSheet = .effects } label: {
-                        Image(systemName: "slider.vertical.3").font(.title3).frame(width: 40, height: 36)
+                        Image(systemName: "dial.medium").font(.title3).frame(width: 40, height: 36)
                     }
                     Button { ui.playerSheet = .addToPlaylist([s.id]) } label: {
                         Image(systemName: "text.badge.plus").font(.title3).frame(width: 40, height: 36)
