@@ -49,4 +49,8 @@ targets:
         # C++ 音效内核（Native/，和鸿蒙版 cpp/ 同一套代码）
         SWIFT_OBJC_BRIDGING_HEADER: Amble1900/Native/Amble1900-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: c++17
+        # 自带的精简 FFmpeg 静态库（scripts/build-ffmpeg.sh 在云端编出来，放 ffmpeg/）
+        HEADER_SEARCH_PATHS: $(SRCROOT)/ffmpeg/include
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/ffmpeg/lib
+        OTHER_LDFLAGS: -lavformat -lavcodec -lswresample -lavutil
         GCC_OPTIMIZATION_LEVEL: s

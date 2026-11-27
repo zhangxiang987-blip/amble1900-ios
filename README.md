@@ -85,8 +85,8 @@
 | 手动更换封面 / 歌手照片（相册、联网候选） | ✅ | ✅ 第三批：专辑页 / 艺人页右上角「…」，播放页「…」→「更换封面」（`Components/ArtPicker.swift`） |
 | 皮肤（跟随系统 / 黑胶 / 银白）、唱机画布 | ✅ | ✅ 第三批：唱机、玻璃播放键照鸿蒙版画法移植（`Components/Turntable.swift`）；播放页调色板按钮或资料库「+」→「皮肤」切换 |
 | 播放页横屏 | ✅ | ✅ 第三批：只有播放页能横过来（跟随系统方向锁定），左唱机、右歌名 / 歌词 / 信息 |
-| 人声自动校准歌词（`cpp/vocal.cpp` + `VocalAlign.ets`） | ✅ | ⏳ 第四批：C++ 部分可以复用，解码改用 AVAudioFile |
-| 桌面小组件（2×4、2×2） | ✅ | ⏳ 第四批：WidgetKit 扩展 + App Group 共享状态 + App Intents 按钮。免费 Apple ID 自签时扩展要多占一个 App ID，可能需要付费账号 |
-| APE / WMA 播放 | APE ✅ | ⏳ 待定：需要自带解码器（如 FFmpeg），包会变大很多 |
+| 人声自动校准歌词（`cpp/vocal.cpp` + `VocalAlign.ets`） | ✅ | ✅ 第四批：`Native/VocalBridge.cpp`（同鸿蒙版分析算法）+ `Service/VocalAlign.swift`，结果存 `<歌词>.v1.auto` |
+| 桌面小组件（2×4、2×2） | ✅ | ➖ 不做（用户决定） |
+| APE / WMA 播放 | APE ✅ | ✅ 第四批：自带精简 FFmpeg（`scripts/build-ffmpeg.sh` 云端编译并缓存，LGPL），导入时转存：APE / WavPack / TTA / WMA Lossless → ALAC，WMA / OGG / Opus / Musepack → 256k AAC（`Service/AudioConvert.swift`） |
 
 第一版的代码是在 Windows 上写的，**还没在 Mac 上编译过**，第一次云端编译可能会报几个错误，把日志发回来修就行。

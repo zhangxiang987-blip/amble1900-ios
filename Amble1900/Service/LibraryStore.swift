@@ -595,8 +595,8 @@ final class LibraryStore {
 /// 导入用到的文件操作，都不碰界面状态，可以在后台线程跑
 enum Importer {
     static let audioExts: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "aifc", "caf", "mp4", "m4b", "alac"]
-    /// iOS 系统解不了的格式：导入时列出来告诉用户
-    static let unsupportedExts: Set<String> = ["ape", "wma", "ogg", "opus", "dsf", "dff", "wv", "tta", "mpc"]
+    /// 还不支持的格式：导入时列出来告诉用户（APE、WMA 等见 AudioConvert，导入时转换）
+    static let unsupportedExts: Set<String> = ["dsf", "dff"]
     static let imageExts: Set<String> = ["jpg", "jpeg", "png"]
 
     struct Found {
@@ -611,7 +611,7 @@ enum Importer {
         let fm = FileManager.default
         func add(_ u: URL) {
             let ext = u.pathExtension.lowercased()
-            if audioExts.contains(ext) {
+            if audioExts.contains(ext) || AudioConvert.exts.contains(ext) {
                 f.audio.append(u)
             } else if ext == "lrc" {
                 f.lyrics.append(u)
@@ -685,6 +685,9 @@ enum Importer {
         let fm = FileManager.default
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
         let ext = src.pathExtension.lowercased()
+        if AudioConvert.exts.contains(ext) {
+            return importConverted(src, id: String(id), ext: ext, dirs: dirs, move: move)
+        }
         let fileName = "\(id).\(ext)"
         let dest = dirs.music.appendingPathComponent(fileName)
         do {
@@ -734,6 +737,34 @@ enum Importer {
         if song.lrc.isEmpty, let text = embedded, !Lyrics.parse(text).isEmpty {
             let name = "\(id).lrc"
             if (try? text.data(using: .utf8)?.write(to: dirs.lyrics.appendingPathComponent(name))) != nil {
+                song.lrc = name
+            }
+        }
+        return song
+    }
+
+    /// APE、WMA 等：用自带的 FFmpeg 解码转存成 .m4a（无损源转 ALAC，有损源转 AAC）。
+    /// 记录的格式和大小用原文件的，这样再导入同一个文件时能认出是重复的
+    private static func importConverted(_ src: URL, id: String, ext: String, dirs: LibraryDirs, move: Bool) -> Song? {
+        let fileName = "\(id).m4a"
+        let dest = dirs.music.appendingPathComponent(fileName)
+        let srcSize = fileSize(src)
+        guard let info = AudioConvert.convert(src, to: dest) else { return nil }
+        if move { try? FileManager.default.removeItem(at: src) } // 从文件共享导入 = 移动，转好后原文件不留
+
+        let guess = guessFromFileName(src.lastPathComponent)
+        var song = Song(id: id, fileName: fileName, sourceName: src.lastPathComponent,
+                        title: info.title.isEmpty ? guess.title : info.title,
+                        artist: info.artist.isEmpty ? guess.artist : info.artist,
+                        album: info.album, duration: info.durationMs, format: ext.uppercased(), size: srcSize)
+        if let data = info.cover, let img = UIImage(data: data),
+           let made = saveCover(img, name: "\(id).jpg", dirs: dirs) {
+            song.cover = made.0
+            song.color = made.1
+        }
+        if !info.lyrics.isEmpty, !Lyrics.parse(info.lyrics).isEmpty {
+            let name = "\(id).lrc"
+            if (try? info.lyrics.data(using: .utf8)?.write(to: dirs.lyrics.appendingPathComponent(name))) != nil {
                 song.lrc = name
             }
         }
