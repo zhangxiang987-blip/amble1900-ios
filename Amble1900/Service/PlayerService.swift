@@ -432,7 +432,21 @@ final class PlayerService {
 
     @MainActor
     func importItems(_ urls: [URL], fromInbox: Bool, progress: @escaping (Int, Int) -> Void) async -> ImportResult {
+        // 导入（尤其是转换 APE / WMA）要好几分钟：期间不自动锁屏；切到后台时向系统多要点时间
+        let app = UIApplication.shared
+        app.isIdleTimerDisabled = true
+        var bg = UIBackgroundTaskIdentifier.invalid
+        bg = app.beginBackgroundTask(withName: "import") {
+            app.endBackgroundTask(bg)
+            bg = .invalid
+        }
+        defer {
+            app.isIdleTimerDisabled = false
+            if bg != .invalid { app.endBackgroundTask(bg) }
+        }
+        AudioConvert.log("开始导入（版本 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")）")
         let r = await library.importItems(urls, fromInbox: fromInbox, progress: progress)
+        AudioConvert.log("导入结束：新增 \(r.songs)，重复 \(r.dup)，失败 \(r.failed)")
         if library.queue.isEmpty && !library.songs.isEmpty {
             library.queue = library.songs.map(\.id)
             load(0, autoPlay: false)
