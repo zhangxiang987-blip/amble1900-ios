@@ -11,6 +11,12 @@ struct PlayerView: View {
     @State private var page = 0
     @State private var dragging = false
     @State private var dragValue: Double = 0
+    // 横屏：进度和播放按钮属于第 1 页，跟着第 1 页一起滑走 / 滑回（同鸿蒙版 p0 / barH / rightW）
+    @State private var p0: CGFloat = 0     // 第 1 页此刻的位置：0 = 正对着，-1 = 整页滑到左边
+    @State private var barH: CGFloat = 0   // 底部进度 + 按钮的高度，第 1 页底下让出这么多
+    @State private var rightW: CGFloat = 0 // 右栏宽度
+    @State private var rightX: CGFloat = 0 // 右栏在屏幕上的左边位置
+    @State private var landscapeNow = false
 
     /// 直接按皮肤设置定，不只看系统传下来的深浅色（全屏页的深浅色有时不会马上更新）
     private var light: Bool {
@@ -28,8 +34,10 @@ struct PlayerView: View {
             let land = geo.size.width > geo.size.height
             ZStack {
                 background
-                if land { landscape(geo.size) } else { portrait(geo.size) }
+                if land { landscape(geo.size, geo.safeAreaInsets) } else { portrait(geo.size) }
             }
+            .onAppear { landscapeNow = land }
+            .onChange(of: land) { _, v in landscapeNow = v }
         }
         .foregroundStyle(Skin.fg(light))
         .tint(Skin.fg(light))
@@ -75,23 +83,63 @@ struct PlayerView: View {
         }
     }
 
-    private func landscape(_ size: CGSize) -> some View {
-        let B = max(160, floor(min(size.height - 36, size.width * 0.45, 380)))
+    /// 横屏（同鸿蒙版）：铺满整屏自己留边——上下一样（按状态栏高度，至少 14），左右一样（按刘海那边 + 20）；
+    /// 左边唱机，右边顶栏 + 可左右滑的（歌名 / 歌词 / 信息）；进度和播放按钮叠在右栏底部，只属于第 1 页
+    private func landscape(_ size: CGSize, _ ins: EdgeInsets) -> some View {
+        let fullW = size.width + ins.leading + ins.trailing
+        let fullH = size.height + ins.top + ins.bottom
+        let pad = max(ins.top, 14)
+        let side = 20 + max(ins.leading, ins.trailing)
+        let B = max(160, floor(min(fullH - pad * 2 - 8, (fullW - ins.leading - ins.trailing) * 0.45, 380)))
         return HStack(spacing: 0) {
             TurntableView(B: B, light: light)
-                .frame(width: size.width * 0.48)
-            VStack(spacing: 0) {
-                header(dots: 3)
-                TabView(selection: $page) {
-                    VStack { Spacer(); nowInfo; Spacer() }.tag(0)
-                    LyricsView().tag(1)
-                    infoPage.tag(2)
+                .frame(width: B)
+                .frame(maxHeight: .infinity)
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    header(dots: 3)
+                    TabView(selection: $page) {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            nowInfo
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.bottom, barH) // 底部叠着进度和播放按钮
+                        // 第 1 页滑动时实时算 p0，按钮跟着手指一起走
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
+                            if rightW > 0 { p0 = max(-1, min(0, (x - rightX) / rightW)) }
+                        }
+                        .tag(0)
+                        LyricsView().tag(1)
+                        infoPage.tag(2)
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
                 controls(compact: true)
+                    .background(GeometryReader { g in
+                        Color.clear
+                            .onAppear { barH = g.size.height }
+                            .onChange(of: g.size.height) { _, h in barH = h }
+                    })
+                    .offset(x: p0 * rightW)
+                    .opacity(max(0, 1 + p0 * 1.2))
+                    .allowsHitTesting(p0 > -0.5)
             }
-            .padding(.trailing, 20)
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { rightW = g.size.width; rightX = g.frame(in: .global).minX }
+                    .onChange(of: g.frame(in: .global)) { _, f in rightW = f.width; rightX = f.minX }
+            })
+            .clipped() // 滑走的按钮不盖到唱机上
+            .padding(.leading, 28)
         }
+        // 右边图标按钮自带约 12 的内边距，右侧少留 12，图标的边才和左边唱机的边到屏幕边一样远
+        .padding(.leading, side)
+        .padding(.trailing, side - 12)
+        .padding(.vertical, pad)
+        .frame(width: fullW, height: fullH)
+        .ignoresSafeArea()
+        .onChange(of: page) { _, i in withAnimation(.easeOut(duration: 0.25)) { p0 = i == 0 ? 0 : -1 } }
     }
 
     // MARK: 顶栏
@@ -102,6 +150,8 @@ struct PlayerView: View {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down").font(.title3).frame(width: 44, height: 44)
             }
+            // 右边多了皮肤（横屏还有旋转）按钮，左边留同样宽度让圆点居中
+            Color.clear.frame(width: landscapeNow ? 88 : 44, height: 1)
             Spacer()
             HStack(spacing: 6) {
                 ForEach(0..<dots, id: \.self) { i in
@@ -112,6 +162,12 @@ struct PlayerView: View {
             }
             .animation(.easeOut(duration: 0.2), value: page)
             Spacer()
+            if landscapeNow {
+                // 这次打开的播放页改回竖屏（关掉再打开又跟随系统旋转）
+                Button { AppDelegate.allowLandscape(false) } label: {
+                    Image(systemName: "rectangle.portrait.rotate").font(.title3).frame(width: 44, height: 44)
+                }
+            }
             Menu {
                 Picker("皮肤", selection: Binding(get: { player.library.skinMode }, set: { player.setSkin($0) })) {
                     ForEach(Skin.modes.indices, id: \.self) { i in
@@ -299,13 +355,14 @@ struct PlayerView: View {
                                     dragging = false
                                 }
                             })
-        return VStack(spacing: compact ? 0 : 6) {
+        return VStack(spacing: compact ? 12 : 6) { // 横屏进度条和按钮之间拉开一点
             if compact {
                 HStack(spacing: 8) {
                     Text(Theme.timeText(pos)).font(.caption.monospacedDigit()).foregroundStyle(Skin.fg2(light))
                     slider
                     Text(Theme.timeText(player.duration)).font(.caption.monospacedDigit()).foregroundStyle(Skin.fg2(light))
                 }
+                .padding(.trailing, 12)
             } else {
                 slider
                 HStack {
@@ -339,7 +396,7 @@ struct PlayerView: View {
                         .frame(width: 46, height: 46)
                 }
             }
-            .padding(.top, compact ? 0 : 6)
+            .padding(.top, compact ? 2 : 6)
             .padding(.bottom, compact ? 4 : 20)
         }
     }

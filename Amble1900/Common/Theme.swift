@@ -38,12 +38,13 @@ enum Skin {
 
     /// 银白皮肤播放页背景：拉丝金属般的浅灰渐变
     static let silverBg = LinearGradient(stops: [
-        .init(color: Color(hex: "#E9E9EC")!, location: 0),
-        .init(color: Color(hex: "#F4F4F6")!, location: 0.22),
-        .init(color: Color(hex: "#E0E0E4")!, location: 0.45),
-        .init(color: Color(hex: "#F2F2F4")!, location: 0.68),
-        .init(color: Color(hex: "#E4E4E7")!, location: 0.88),
-        .init(color: Color(hex: "#EDEDF0")!, location: 1),
+        // 和鸿蒙版播放页一样（angle 160）
+        .init(color: Color(hex: "#D3D3D7")!, location: 0),
+        .init(color: Color(hex: "#E6E6E9")!, location: 0.18),
+        .init(color: Color(hex: "#F2F2F4")!, location: 0.38),
+        .init(color: Color(hex: "#DCDCE0")!, location: 0.58),
+        .init(color: Color(hex: "#EEEEF0")!, location: 0.8),
+        .init(color: Color(hex: "#E3E3E6")!, location: 1),
     ], startPoint: UnitPoint(x: 0.33, y: 0), endPoint: UnitPoint(x: 0.67, y: 1))
 
     static func fg(_ light: Bool) -> Color { light ? Color(hex: "#1C1C1E")! : .white }
