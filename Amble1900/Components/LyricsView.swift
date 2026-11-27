@@ -4,16 +4,18 @@ import SwiftUI
 struct LyricsView: View {
     @Environment(PlayerService.self) private var player
     @Environment(UIState.self) private var ui
+    @Environment(\.colorScheme) private var scheme
+    private var light: Bool { scheme == .light }
 
     var body: some View {
         let lines = player.lyrics
         if lines.isEmpty {
             VStack(spacing: 14) {
-                Text("暂无歌词").foregroundStyle(.white.opacity(0.6))
+                Text("暂无歌词").foregroundStyle(Skin.fg2(light))
                 if let s = player.current {
                     Button("联网搜索歌词") { ui.playerSheet = .lyricSearch(s.id) }
                         .buttonStyle(.bordered)
-                        .tint(.white)
+                        .tint(Skin.fg(light))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -24,7 +26,7 @@ struct LyricsView: View {
                     ForEach(lines.indices, id: \.self) { i in
                         Text(lines[i].text)
                             .font(.title3)
-                            .foregroundStyle(.white.opacity(0.8))
+                            .foregroundStyle(Skin.fg(light).opacity(0.85))
                             .multilineTextAlignment(.center)
                     }
                 }
@@ -33,7 +35,7 @@ struct LyricsView: View {
                 .frame(maxWidth: .infinity)
             }
         } else {
-            TimedLyrics(lines: lines)
+            TimedLyrics(lines: lines, light: light)
         }
     }
 }
@@ -41,6 +43,7 @@ struct LyricsView: View {
 private struct TimedLyrics: View {
     @Environment(PlayerService.self) private var player
     let lines: [LyricLine]
+    let light: Bool
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -52,7 +55,7 @@ private struct TimedLyrics: View {
                     LazyVStack(spacing: 22) {
                         Color.clear.frame(height: 160)
                         ForEach(lines.indices, id: \.self) { i in
-                            LyricRow(line: lines[i], active: i == idx, fill: i == idx ? fill(i, t) : 0)
+                            LyricRow(line: lines[i], active: i == idx, fill: i == idx ? fill(i, t) : 0, light: light)
                                 .id(i)
                                 .onTapGesture { player.seek(max(0, lines[i].time - (player.current?.lyricOffset ?? 0))) }
                         }
@@ -81,6 +84,7 @@ struct LyricRow: View, Equatable {
     let line: LyricLine
     let active: Bool
     let fill: Double
+    var light = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -88,7 +92,7 @@ struct LyricRow: View, Equatable {
                 if active {
                     karaoke
                 } else {
-                    Text(line.text).foregroundColor(.white.opacity(0.5))
+                    Text(line.text).foregroundColor(Skin.dim(light))
                 }
             }
             .font(active ? .title2.bold() : .title3)
@@ -96,7 +100,7 @@ struct LyricRow: View, Equatable {
             if let tr = line.trans, !tr.isEmpty {
                 Text(tr)
                     .font(active ? .callout : .footnote)
-                    .foregroundStyle(.white.opacity(active ? 0.85 : 0.4))
+                    .foregroundStyle(active ? Skin.fg(light).opacity(0.85) : Skin.dim(light))
                     .multilineTextAlignment(.center)
             }
         }
@@ -114,8 +118,9 @@ struct LyricRow: View, Equatable {
         return out
     }
 
-    /// 白色 → 主题色（#FA2D55）按比例插值
+    /// 没唱的颜色（黑胶白色、银白深灰）→ 主题色（#FA2D55）按比例插值
     private func mix(_ p: Double) -> Color {
-        Color(red: 1 + (0.98 - 1) * p, green: 1 + (0.18 - 1) * p, blue: 1 + (0.33 - 1) * p)
+        let s: Double = light ? 0.11 : 1
+        return Color(red: s + (0.98 - s) * p, green: s + (0.18 - s) * p, blue: s + (0.33 - s) * p)
     }
 }

@@ -18,6 +18,8 @@ private struct LibraryData: Codable {
     var fx = FxSettings()
     var specOn = false
     var specStyle = 6
+    var artistTried: [String] = []
+    var skinMode = "auto"
 
     init() {}
 
@@ -36,6 +38,8 @@ private struct LibraryData: Codable {
         fx = try c.decodeIfPresent(FxSettings.self, forKey: .fx) ?? FxSettings()
         specOn = try c.decodeIfPresent(Bool.self, forKey: .specOn) ?? false
         specStyle = try c.decodeIfPresent(Int.self, forKey: .specStyle) ?? 6
+        artistTried = try c.decodeIfPresent([String].self, forKey: .artistTried) ?? []
+        skinMode = try c.decodeIfPresent(String.self, forKey: .skinMode) ?? "auto"
     }
 }
 
@@ -46,6 +50,7 @@ struct LibraryDirs: Sendable {
     let music: URL
     let covers: URL
     let lyrics: URL
+    let artists: URL // 歌手照片
     let inbox: URL
 
     static let shared: LibraryDirs = {
@@ -55,8 +60,9 @@ struct LibraryDirs: Sendable {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let d = LibraryDirs(base: base, music: base.appendingPathComponent("music", isDirectory: true),
                             covers: base.appendingPathComponent("covers", isDirectory: true),
-                            lyrics: base.appendingPathComponent("lyrics", isDirectory: true), inbox: docs)
-        for u in [d.base, d.music, d.covers, d.lyrics, d.inbox] {
+                            lyrics: base.appendingPathComponent("lyrics", isDirectory: true),
+                            artists: base.appendingPathComponent("artists", isDirectory: true), inbox: docs)
+        for u in [d.base, d.music, d.covers, d.lyrics, d.artists, d.inbox] {
             try? fm.createDirectory(at: u, withIntermediateDirectories: true)
         }
         // 资料库不进 iCloud 备份（歌曲太大）
@@ -84,13 +90,19 @@ final class LibraryStore {
     var fx = FxSettings()
     var specOn = false   // 播放页那一行显示频谱（否则显示歌词）
     var specStyle = 6    // 默认「光带·冰蓝」（电脑版的设置）
+    var skinMode = "auto" // 皮肤：auto 跟随系统 / vinyl 黑胶 / silver 银白
+    var artistVer = 0    // 歌手照片有变化时加 1，列表跟着刷新
 
     @ObservationIgnored let dirs = LibraryDirs.shared
     @ObservationIgnored private var index: [String: Int] = [:]
+    @ObservationIgnored private var artistTried: [String] = []
+    @ObservationIgnored private var artistFiles = Set<String>() // artists/ 下已有的照片文件名
     private var file: URL { dirs.base.appendingPathComponent("library.json") }
 
     init() {
         load()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dirs.artists.path)) ?? []
+        artistFiles = Set(names)
     }
 
     // MARK: 读写
@@ -111,6 +123,8 @@ final class LibraryStore {
         fx = d.fx
         specOn = d.specOn
         specStyle = max(0, min(6, d.specStyle))
+        artistTried = d.artistTried
+        skinMode = ["auto", "vinyl", "silver"].contains(d.skinMode) ? d.skinMode : "auto"
     }
 
     func save() {
@@ -128,6 +142,8 @@ final class LibraryStore {
         d.fx = fx
         d.specOn = specOn
         d.specStyle = specStyle
+        d.artistTried = artistTried
+        d.skinMode = skinMode
         if let data = try? JSONEncoder().encode(d) {
             try? data.write(to: file, options: .atomic)
         }
@@ -212,9 +228,11 @@ final class LibraryStore {
 
     func removeSongs(_ ids: Set<String>) {
         let fm = FileManager.default
+        // 同一张专辑的歌共用一个封面文件：还有别的歌在用就不删
+        let keptCovers = Set(songs.filter { !ids.contains($0.id) }.map(\.cover))
         for s in songs where ids.contains(s.id) {
             try? fm.removeItem(at: audioURL(s))
-            if let c = coverURL(s.cover) { try? fm.removeItem(at: c) }
+            if !keptCovers.contains(s.cover), let c = coverURL(s.cover) { try? fm.removeItem(at: c) }
             if let l = lyricsURL(s) {
                 try? fm.removeItem(at: l)
                 try? fm.removeItem(at: transURL(s.lrc))
@@ -311,14 +329,118 @@ final class LibraryStore {
     /// 修改歌曲信息：nil 的字段不改
     func updateInfo(_ ids: [String], title: String?, artist: String?, album: String?) {
         for id in ids {
+            var oldArtist = ""
             update(id) { s in
+                oldArtist = s.artist
                 if let title, !title.isEmpty { s.title = title }
-                if let artist, !artist.isEmpty { s.artist = artist }
-                if let album { s.album = album }
+                if let artist, !artist.isEmpty, artist != s.artist {
+                    s.artist = artist
+                    s.artTried = false
+                }
+                if let album, album != s.album {
+                    s.album = album
+                    s.artTried = false
+                }
                 s.lyricsTried = false
             }
+            // 新名字还没照片：把旧名字的照片带过去
+            if let artist, !artist.isEmpty, artist != oldArtist, artistPhotoURL(artist) == nil,
+               let old = artistPhotoURL(oldArtist) {
+                let dst = dirs.artists.appendingPathComponent(artistFileName(artist))
+                if (try? FileManager.default.copyItem(at: old, to: dst)) != nil {
+                    artistFiles.insert(dst.lastPathComponent)
+                    artistVer += 1
+                }
+            }
+        }
+        // 改过的名字可能还没找过照片
+        if let artist { artistTried.removeAll { $0 == firstArtist(artist) } }
+        save()
+    }
+
+    // MARK: 封面、歌手照片
+
+    /// 歌手照片的文件名：按归一化后的名字（繁简、大小写、标点不影响）取哈希，避免名字里有文件系统不允许的字符
+    func artistFileName(_ name: String) -> String {
+        var key = artKey(name)
+        if key.isEmpty { key = name }
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in key.utf8 {
+            h ^= UInt64(b)
+            h = h &* 0x100000001b3
+        }
+        return String(format: "a%016llx.jpg", h)
+    }
+
+    /// 歌手照片；合唱「A;B」的没有单独照片时用第一位歌手的
+    func artistPhotoURL(_ name: String) -> URL? {
+        guard !name.isEmpty, name != UNKNOWN_ARTIST else { return nil }
+        for n in [name, firstArtist(name)] {
+            let f = artistFileName(n)
+            if artistFiles.contains(f) { return dirs.artists.appendingPathComponent(f) }
+        }
+        return nil
+    }
+
+    /// 存歌手照片（最长边 600px），成功返回 true
+    @discardableResult
+    func saveArtistImage(_ name: String, _ img: UIImage) -> Bool {
+        let t = ImageTools.thumbnail(img, maxSide: 600)
+        guard let data = t.jpegData(compressionQuality: 0.85) else { return false }
+        let url = dirs.artists.appendingPathComponent(artistFileName(name))
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return false }
+        ImageCache.shared.remove(url)
+        artistFiles.insert(url.lastPathComponent)
+        artistVer += 1
+        return true
+    }
+
+    /// 给这些歌换上同一张封面（存一个文件大家共用）。manual = 用户手动换的，自动补图不再动它
+    @discardableResult
+    func setCover(_ ids: [String], _ img: UIImage, manual: Bool) -> Bool {
+        guard let first = ids.first else { return false }
+        let ts = Int(Date().timeIntervalSince1970)
+        guard let made = Importer.saveCover(img, name: "\(first)_\(ts).jpg", dirs: dirs) else { return false }
+        var old = Set<String>()
+        for id in ids {
+            update(id) { s in
+                if !s.cover.isEmpty && s.cover != made.0 { old.insert(s.cover) }
+                s.cover = made.0
+                s.color = made.1
+                s.artTried = true
+                if manual { s.coverManual = true }
+            }
+        }
+        // 换下来的旧封面没人用了就删掉
+        let inUse = Set(songs.map(\.cover))
+        for name in old where !inUse.contains(name) {
+            if let u = coverURL(name) { try? FileManager.default.removeItem(at: u) }
         }
         save()
+        return true
+    }
+
+    /// 还没联网找过封面的歌（每首只找一次）
+    func needOnlineArt() -> [Song] {
+        songs.filter { $0.cover.isEmpty && !$0.artTried }
+    }
+
+    /// 有歌、没照片、还没联网找过的歌手（合唱的按第一位歌手找）
+    func needArtistPhoto() -> [String] {
+        let tried = Set(artistTried)
+        var out: [String] = []
+        var seen = Set<String>()
+        for s in songs {
+            let a = firstArtist(s.artist)
+            if a.isEmpty || a == UNKNOWN_ARTIST || tried.contains(a) || seen.contains(a) { continue }
+            seen.insert(a)
+            if artistPhotoURL(a) == nil { out.append(a) }
+        }
+        return out
+    }
+
+    func markArtistTried(_ name: String) {
+        if !artistTried.contains(name) { artistTried.append(name) }
     }
 
     // MARK: 导入

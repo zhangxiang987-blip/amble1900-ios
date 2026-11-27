@@ -1,7 +1,7 @@
 # amble1900 iOS 版
 
 鸿蒙版 amble1900（`C:\Harmony\harmony_music`，ArkTS）移植到 iPhone 的 SwiftUI 工程。
-最低 iOS 17。播放用 AVAudioEngine（自带 10 段 EQ），后台播放和锁屏控制用 MPNowPlayingInfoCenter / MPRemoteCommandCenter。
+最低 iOS 17。播放用 AVAudioEngine + 自定义音效节点（C++ 音效链和鸿蒙版同一份），后台播放和锁屏控制用 MPNowPlayingInfoCenter / MPRemoteCommandCenter。
 
 > 这台电脑是 Windows，编译不了 iOS 应用。做法：**GitHub Actions 云端 macOS 编译 → 下载未签名 ipa → Windows 上用 Sideloadly 自签装到 iPhone**。
 
@@ -81,10 +81,10 @@
 | 响度补偿（按系统音量）、耳机交叉馈送、立体声宽度、预读限幅 | ✅ C++ | ✅ 第二批：`Native/dsp.h` 通过自定义 AUv3 节点（`Service/FxAudioUnit.swift`）接在混音器和输出之间 |
 | 音量均衡（EBU R128，按曲目 / 按专辑） | ✅ C++ | ✅ 第二批：`Native/FxBridge.cpp` 的 Meter，后台用 AVAudioFile 逐首测 |
 | 频谱（7 种样式） | ✅ | ✅ 第二批：FFT 同鸿蒙版（C++），`Components/SpectrumView.swift` 用 SwiftUI Canvas 画；播放页艺人行下面点一下切换歌词 / 频谱，「…」→「频谱样式」 |
-| 联网补专辑封面（iTunes）、歌手照片（QQ 音乐 / 网易云） | ✅ | ⏳ 第三批：移植 `OnlineArt.ets` |
-| 手动更换封面 / 歌手照片（相册、联网候选） | ✅ | ⏳ 第三批（PhotosPicker） |
-| 皮肤（跟随系统 / 黑胶 / 银白）、唱机画布 | ✅ | ⏳ 第三批：现在播放页是深色模糊封面背景，其他页面跟随系统深浅色 |
-| 播放页横屏 | ✅ | ⏳ 第三批 |
+| 联网补专辑封面（iTunes / 网易云）、歌手照片（QQ 音乐 / 网易云 / Deezer） | ✅ | ✅ 第三批：`Service/OnlineArt.swift`，启动和导入后在后台补，每张专辑、每个歌手只找一次 |
+| 手动更换封面 / 歌手照片（相册、联网候选） | ✅ | ✅ 第三批：专辑页 / 艺人页右上角「…」，播放页「…」→「更换封面」（`Components/ArtPicker.swift`） |
+| 皮肤（跟随系统 / 黑胶 / 银白）、唱机画布 | ✅ | ✅ 第三批：唱机、玻璃播放键照鸿蒙版画法移植（`Components/Turntable.swift`）；播放页调色板按钮或资料库「+」→「皮肤」切换 |
+| 播放页横屏 | ✅ | ✅ 第三批：只有播放页能横过来（跟随系统方向锁定），左唱机、右歌名 / 歌词 / 信息 |
 | 人声自动校准歌词（`cpp/vocal.cpp` + `VocalAlign.ets`） | ✅ | ⏳ 第四批：C++ 部分可以复用，解码改用 AVAudioFile |
 | 桌面小组件（2×4、2×2） | ✅ | ⏳ 第四批：WidgetKit 扩展 + App Group 共享状态 + App Intents 按钮。免费 Apple ID 自签时扩展要多占一个 App ID，可能需要付费账号 |
 | APE / WMA 播放 | APE ✅ | ⏳ 待定：需要自带解码器（如 FFmpeg），包会变大很多 |

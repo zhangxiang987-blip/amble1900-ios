@@ -20,6 +20,7 @@ enum AppSheet: Identifiable {
     case lyricSearch(String)
     case effects
     case queue
+    case art(ArtTarget)
 
     var id: String {
         switch self {
@@ -28,6 +29,7 @@ enum AppSheet: Identifiable {
         case .lyricSearch(let id): return "ly-" + id
         case .effects: return "fx"
         case .queue: return "queue"
+        case .art(let t): return "art-\(t.isArtist)-\(t.artist)-\(t.album)"
         }
     }
 }
@@ -116,6 +118,7 @@ struct SheetHost: View {
         case .lyricSearch(let id): LyricSearchSheet(songId: id)
         case .effects: EffectsSheet()
         case .queue: QueueSheet()
+        case .art(let t): ArtPickerSheet(target: t)
         }
     }
 }

@@ -22,6 +22,7 @@ final class PlayerService {
 
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lyricsRunning = false
+    @ObservationIgnored private var artRunning = false
     @ObservationIgnored private var transJobs = Set<String>()
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var volumeObs: NSKeyValueObservation?
@@ -493,8 +494,102 @@ final class PlayerService {
         }
     }
 
-    /// 后台自动配歌词：没 lrc 且没找过的歌依次联网找（对应鸿蒙版 PlayerService.onlineLyrics）
+    /// 后台联网：先补封面和歌手照片，再配歌词
     func startBackgroundJobs() {
+        Task { @MainActor in
+            await self.onlineArt()
+            self.onlineLyrics()
+        }
+    }
+
+    /// 后台联网补图（对应鸿蒙版 PlayerService.onlineArt）：没封面的歌找专辑封面，没照片的歌手找照片。
+    /// 每张专辑、每个歌手只找一次，连续 3 次网络失败就停下、下次启动再试。
+    @MainActor
+    private func onlineArt() async {
+        guard !artRunning else { return }
+        artRunning = true
+        defer {
+            library.save()
+            artRunning = false
+        }
+        // 同一张专辑只查一次，查到的图给这张专辑里所有没封面的歌
+        var groups: [String: [String]] = [:]
+        var order: [String] = []
+        for s in library.needOnlineArt() {
+            let k = "\(s.artist)|\(s.album.isEmpty ? s.title : s.album)"
+            if groups[k] == nil { order.append(k) }
+            groups[k, default: []].append(s.id)
+        }
+        var fails = 0
+        var done = 0
+        for k in order {
+            guard let ids = groups[k], let s0 = library.byId(ids[0]) else { continue }
+            let url: String?
+            do {
+                url = try await OnlineArt.findAlbumArt(artist: firstArtist(s0.artist), album: s0.album, title: s0.title)
+                fails = 0
+            } catch {
+                fails += 1
+                if fails >= 3 { break }
+                continue
+            }
+            let need = ids.filter { library.byId($0)?.cover.isEmpty == true }
+            if let url, !need.isEmpty, let img = try? await OnlineArt.download(url) {
+                library.setCover(need, img, manual: false)
+                if let cur = current, need.contains(cur.id) {
+                    current = library.byId(cur.id)
+                    updateNowPlaying()
+                }
+            }
+            for id in ids { library.update(id) { $0.artTried = true } }
+            done += 1
+            if done % 10 == 0 { library.save() }
+        }
+        fails = 0
+        for name in library.needArtistPhoto() {
+            let url: String?
+            do {
+                let titles = library.songs.filter { $0.artist.hasPrefix(name) }.map(\.title)
+                url = try await OnlineArt.findArtistPhoto(name, titles: titles)
+                fails = 0
+            } catch {
+                fails += 1
+                if fails >= 3 { break }
+                continue
+            }
+            if let url, let img = try? await OnlineArt.download(url) {
+                library.saveArtistImage(name, img)
+            }
+            library.markArtistTried(name)
+        }
+    }
+
+    /// 手动换歌手照片
+    func changeArtistPhoto(_ name: String, _ img: UIImage) -> Bool {
+        let ok = library.saveArtistImage(name, img)
+        library.markArtistTried(firstArtist(name))
+        library.save()
+        return ok
+    }
+
+    /// 手动换专辑封面（这张专辑里所有歌）
+    func changeAlbumCover(_ ids: [String], _ img: UIImage) -> Bool {
+        let ok = library.setCover(ids, img, manual: true)
+        if ok, let cur = current, ids.contains(cur.id) {
+            current = library.byId(cur.id)
+            updateNowPlaying()
+        }
+        return ok
+    }
+
+    /// 皮肤：auto 跟随系统 / vinyl 黑胶 / silver 银白
+    func setSkin(_ mode: String) {
+        library.skinMode = mode
+        library.save()
+    }
+
+    /// 后台自动配歌词：没 lrc 且没找过的歌依次联网找（对应鸿蒙版 PlayerService.onlineLyrics）
+    private func onlineLyrics() {
         guard !lyricsRunning else { return }
         lyricsRunning = true
         Task { @MainActor in

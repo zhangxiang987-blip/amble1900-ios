@@ -16,6 +16,36 @@ enum Theme {
     }
 }
 
+/// 皮肤（对应鸿蒙版 common/Skin.ets）：跟随系统（深色 = 黑胶，浅色 = 银白）/ 黑胶（全局深色）/ 银白（全局浅色）
+enum Skin {
+    static let modes = ["auto", "vinyl", "silver"]
+    static let names = ["跟随系统（深色黑胶 / 浅色银白）", "黑胶（全局深色）", "银白（全局浅色磨砂）"]
+
+    /// 给整个 App 用的深浅色；nil = 跟随系统
+    static func scheme(_ mode: String) -> ColorScheme? {
+        switch mode {
+        case "vinyl": return .dark
+        case "silver": return .light
+        default: return nil
+        }
+    }
+
+    /// 银白皮肤播放页背景：拉丝金属般的浅灰渐变
+    static let silverBg = LinearGradient(stops: [
+        .init(color: Color(hex: "#E9E9EC")!, location: 0),
+        .init(color: Color(hex: "#F4F4F6")!, location: 0.22),
+        .init(color: Color(hex: "#E0E0E4")!, location: 0.45),
+        .init(color: Color(hex: "#F2F2F4")!, location: 0.68),
+        .init(color: Color(hex: "#E4E4E7")!, location: 0.88),
+        .init(color: Color(hex: "#EDEDF0")!, location: 1),
+    ], startPoint: UnitPoint(x: 0.33, y: 0), endPoint: UnitPoint(x: 0.67, y: 1))
+
+    static func fg(_ light: Bool) -> Color { light ? Color(hex: "#1C1C1E")! : .white }
+    static func fg2(_ light: Bool) -> Color { light ? Color(hex: "#6E6E74")! : .white.opacity(0.6) }
+    /// 歌词其他行的颜色
+    static func dim(_ light: Bool) -> Color { light ? .black.opacity(0.35) : .white.opacity(0.4) }
+}
+
 extension Color {
     init?(hex: String) {
         var s = hex.trimmingCharacters(in: .whitespaces)

@@ -1,71 +1,118 @@
 import SwiftUI
 
-/// 全屏播放页（对应鸿蒙版 view/PlayerView.ets）：左右滑动切换「封面」和「歌词」两页。
-/// 唱机画布、皮肤、频谱、横屏见移植计划。
+/// 全屏播放页（对应鸿蒙版 view/PlayerView.ets）：唱片机 / 歌词 / 歌曲信息 三页左右滑动。
+/// 皮肤跟着 App 的深浅色走：深色 = 黑胶，浅色 = 银白（「皮肤」按钮里选）。
+/// 横屏（系统没锁定方向时）：左边唱机，右边歌名 / 歌词 / 信息 + 进度和按钮。
 struct PlayerView: View {
     @Environment(PlayerService.self) private var player
     @Environment(UIState.self) private var ui
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var page = 0
     @State private var dragging = false
     @State private var dragValue: Double = 0
 
+    private var light: Bool { scheme == .light }
+    private static let lossless: Set<String> = ["FLAC", "WAV", "APE", "ALAC", "AIFF"]
+
     var body: some View {
         @Bindable var uiB = ui
-        let s = player.current
-        ZStack {
-            background(s)
-            VStack(spacing: 0) {
-                header(s)
-                TabView(selection: $page) {
-                    coverPage(s).tag(0)
-                    LyricsView().tag(1)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                controls
+        GeometryReader { geo in
+            let land = geo.size.width > geo.size.height
+            ZStack {
+                background
+                if land { landscape(geo.size) } else { portrait(geo.size) }
             }
         }
-        .foregroundStyle(.white)
-        .preferredColorScheme(.dark)
+        .foregroundStyle(Skin.fg(light))
+        .tint(Skin.fg(light))
         .sheet(item: $uiB.playerSheet) { sh in
             SheetHost(sheet: sh).environment(player).environment(ui)
         }
         .overlay(alignment: .top) { ToastView() }
+        .onAppear { AppDelegate.allowLandscape(true) }
+        .onDisappear { AppDelegate.allowLandscape(false) }
     }
 
     // MARK: 背景
 
-    private func background(_ s: Song?) -> some View {
-        ZStack {
-            Color.black
-            if let s, let img = ImageCache.shared.image(player.library.coverURL(s.cover)) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 60)
-                    .opacity(0.55)
-            } else if let s {
-                Theme.cardColor(s.color).opacity(0.6)
-            }
-            LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+    @ViewBuilder
+    private var background: some View {
+        if light {
+            Skin.silverBg.ignoresSafeArea()
+        } else {
+            Color.black.ignoresSafeArea()
         }
-        .ignoresSafeArea()
+    }
+
+    // MARK: 竖屏 / 横屏布局
+
+    private func portrait(_ size: CGSize) -> some View {
+        let B = max(160, floor(min(size.width * 0.84, 380, size.height * 0.45)))
+        return VStack(spacing: 0) {
+            header(dots: 3)
+            TabView(selection: $page) {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 8)
+                    TurntableView(B: B, light: light)
+                    Spacer(minLength: 8)
+                    nowInfo.padding(.horizontal, 28)
+                }
+                .tag(0)
+                LyricsView().tag(1)
+                infoPage.padding(.horizontal, 28).tag(2)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            controls(compact: false).padding(.horizontal, 28)
+        }
+    }
+
+    private func landscape(_ size: CGSize) -> some View {
+        let B = max(160, floor(min(size.height - 36, size.width * 0.45, 380)))
+        return HStack(spacing: 0) {
+            TurntableView(B: B, light: light)
+                .frame(width: size.width * 0.48)
+            VStack(spacing: 0) {
+                header(dots: 3)
+                TabView(selection: $page) {
+                    VStack { Spacer(); nowInfo; Spacer() }.tag(0)
+                    LyricsView().tag(1)
+                    infoPage.tag(2)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                controls(compact: true)
+            }
+            .padding(.trailing, 20)
+        }
     }
 
     // MARK: 顶栏
 
-    private func header(_ s: Song?) -> some View {
-        HStack {
+    private func header(dots: Int) -> some View {
+        let s = player.current
+        return HStack(spacing: 0) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down").font(.title3).frame(width: 44, height: 44)
             }
             Spacer()
             HStack(spacing: 6) {
-                ForEach(0..<2) { i in
-                    Circle().fill(.white.opacity(page == i ? 0.9 : 0.35)).frame(width: 6, height: 6)
+                ForEach(0..<dots, id: \.self) { i in
+                    Capsule()
+                        .fill(page == i ? Skin.fg(light) : (light ? Color.black.opacity(0.2) : Color.white.opacity(0.33)))
+                        .frame(width: page == i ? 18 : 6, height: 6)
                 }
             }
+            .animation(.easeOut(duration: 0.2), value: page)
             Spacer()
+            Menu {
+                Picker("皮肤", selection: Binding(get: { player.library.skinMode }, set: { player.setSkin($0) })) {
+                    ForEach(Skin.modes.indices, id: \.self) { i in
+                        Text(Skin.names[i]).tag(Skin.modes[i])
+                    }
+                }
+            } label: {
+                Image(systemName: "paintpalette").font(.title3).frame(width: 44, height: 44)
+            }
             Menu {
                 if let s {
                     Button { ui.playerSheet = .lyricSearch(s.id) } label: { Label("搜索歌词", systemImage: "text.magnifyingglass") }
@@ -74,6 +121,12 @@ struct PlayerView: View {
                     }
                     Button { ui.playerSheet = .addToPlaylist([s.id]) } label: { Label("加入播放列表", systemImage: "text.badge.plus") }
                     Button { ui.playerSheet = .editInfo([s.id]) } label: { Label("编辑歌曲信息", systemImage: "pencil") }
+                    Button {
+                        let ids = Groups.songsOfAlbum(player.library.songs, s.albumName).map(\.id)
+                        ui.playerSheet = .art(ArtTarget(isArtist: false, artist: s.artist,
+                                                        album: s.album.isEmpty ? s.title : s.album,
+                                                        songIds: s.album.isEmpty ? [s.id] : ids))
+                    } label: { Label("更换封面", systemImage: "photo") }
                 }
                 Button { ui.playerSheet = .effects } label: { Label("音效", systemImage: "slider.vertical.3") }
                 Picker(selection: Binding(get: { player.library.specStyle },
@@ -92,117 +145,194 @@ struct PlayerView: View {
         .padding(.horizontal, 8)
     }
 
-    // MARK: 封面页
+    // MARK: 歌名、艺人、歌词 / 频谱那一行
 
-    private func coverPage(_ s: Song?) -> some View {
-        GeometryReader { g in
-            let side = min(g.size.width - 64, g.size.height * 0.62)
-            VStack(spacing: 18) {
+    private var nowInfo: some View {
+        let s = player.current
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(s?.title ?? "未在播放").font(.title2.bold()).lineLimit(1)
                 Spacer(minLength: 0)
-                CoverImg(cover: s?.cover ?? "", color: s?.color ?? "", size: max(120, side), radius: 18)
-                    .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
-                    .scaleEffect(player.isPlaying ? 1 : 0.88)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.7), value: player.isPlaying)
-                    .onTapGesture { withAnimation { page = 1 } }
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(s?.title ?? "未在播放").font(.title2.bold()).lineLimit(1)
-                        Text(s?.artist ?? "").font(.body).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
-                    }
-                    Spacer()
-                    if let s {
-                        Button { player.toggleLike(s.id) } label: {
-                            Image(systemName: player.library.isLiked(s.id) ? "heart.fill" : "heart")
-                                .font(.title2)
-                                .foregroundStyle(player.library.isLiked(s.id) ? Theme.accent : .white)
-                        }
-                        Button { ui.playerSheet = .effects } label: {
-                            Image(systemName: "slider.vertical.3").font(.title3).padding(.leading, 12)
-                        }
+                if let s {
+                    Button { player.toggleLike(s.id) } label: {
+                        Image(systemName: player.library.isLiked(s.id) ? "heart.fill" : "heart")
+                            .font(.title2)
+                            .foregroundStyle(player.library.isLiked(s.id) ? Theme.accent : Skin.fg(light))
                     }
                 }
-                .padding(.horizontal, 32)
-                lyricOrSpectrum
-                Spacer(minLength: 0)
             }
-            .frame(width: g.size.width, height: g.size.height)
+            HStack(spacing: 6) {
+                Text(s?.artist ?? "").font(.subheadline)
+                    .foregroundStyle(light ? Color(hex: "#4A4A50")! : .white.opacity(0.8)).lineLimit(1)
+                ForEach(tags(s), id: \.self) { t in
+                    Text(t).font(.system(size: 10))
+                        .foregroundStyle(light ? Color(hex: "#55555B")! : .white.opacity(0.85))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(light ? Color.black.opacity(0.08) : Color.white.opacity(0.15),
+                                    in: RoundedRectangle(cornerRadius: 4))
+                }
+                Spacer(minLength: 0)
+                if let s {
+                    Button { ui.playerSheet = .effects } label: {
+                        Image(systemName: "slider.vertical.3").font(.title3).frame(width: 40, height: 36)
+                    }
+                    Button { ui.playerSheet = .addToPlaylist([s.id]) } label: {
+                        Image(systemName: "text.badge.plus").font(.title3).frame(width: 40, height: 36)
+                    }
+                }
+            }
+            lyricOrSpectrum
         }
     }
 
-    /// 艺人行下面那一行：点一下在「当前歌词」和「频谱」之间切换（同鸿蒙版）
+    private func tags(_ s: Song?) -> [String] {
+        guard let s else { return [] }
+        var t: [String] = []
+        if !s.format.isEmpty { t.append(s.format) }
+        if PlayerView.lossless.contains(s.format) { t.append("无损") }
+        if !s.lrc.isEmpty { t.append("歌词") }
+        return t
+    }
+
+    /// 点一下在「当前歌词」和「频谱」之间切换（同鸿蒙版）
     private var lyricOrSpectrum: some View {
         Group {
             if player.library.specOn {
-                SpectrumView(style: player.library.specStyle)
-                    .frame(height: 44)
-                    .padding(.horizontal, 32 - Spectrum.padX)
+                SpectrumView(style: player.library.specStyle, light: light)
+                    .padding(.horizontal, -Spectrum.padX)
             } else {
                 currentLine
-                    .padding(.horizontal, 32)
             }
         }
+        .frame(height: 44)
         .contentShape(Rectangle())
         .onTapGesture { player.setSpectrum(on: !player.library.specOn) }
     }
 
-    /// 封面页下面显示当前一句歌词
+    /// 当前一句歌词（逐字变色）
     private var currentLine: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { _ in
             let lines = player.lyrics
-            let i = Lyrics.lineAt(lines, player.now())
-            let text = i >= 0 ? lines[i].text : (lines.first?.time ?? 0) < 0 ? "" : (lines.first?.text ?? "")
-            Text(text)
-                .font(.callout)
-                .foregroundStyle(.white.opacity(0.75))
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 40)
+            let t = player.isPlaying ? player.now() : player.position + (player.current?.lyricOffset ?? 0)
+            let i = Lyrics.lineAt(lines, t)
+            if i >= 0 {
+                let next = i + 1 < lines.count ? lines[i + 1].time : Double.infinity
+                let fill = Lyrics.karaokeFill(lines[i], nextTime: next, t: t, chars: Array(lines[i].text), rate: player.lyricRate)
+                karaoke(lines[i].text, fill)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(lines.first.map { $0.time < 0 ? "" : $0.text } ?? (player.current?.albumName ?? ""))
+                    .font(.callout)
+                    .foregroundStyle(Skin.fg(light).opacity(0.7))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func karaoke(_ text: String, _ fill: Double) -> Text {
+        let s: Double = light ? 0.11 : 1
+        var out = Text("")
+        for (i, c) in text.enumerated() {
+            let p = max(0, min(1, fill - Double(i)))
+            out = out + Text(String(c)).foregroundColor(Color(red: s + (0.98 - s) * p, green: s + (0.18 - s) * p,
+                                                               blue: s + (0.33 - s) * p))
+        }
+        return out
+    }
+
+    // MARK: 第 3 页：歌曲信息
+
+    private var infoPage: some View {
+        let s = player.current
+        let rows: [(String, String)] = s.map { s in
+            [("歌名", s.title), ("歌手", s.artist), ("专辑", s.albumName),
+             ("格式", s.format.isEmpty ? "-" : s.format),
+             ("大小", s.size > 0 ? String(format: "%.1f MB", Double(s.size) / 1024 / 1024) : "-"),
+             ("时长", Theme.timeText(player.duration > 0 ? player.duration : s.duration)),
+             ("歌词", s.lrc.isEmpty ? "无" : "有（\(player.lyrics.count) 行）"),
+             ("音量均衡", player.curGain.map { String(format: "%+.1f dB", $0) } ?? "还没测响度"),
+             ("添加时间", Date(timeIntervalSince1970: s.addedAt / 1000).formatted(date: .numeric, time: .shortened)),
+             ("原文件名", s.sourceName)]
+        } ?? []
+        return ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("歌曲信息").font(.title3.bold()).padding(.vertical, 12)
+                ForEach(rows.indices, id: \.self) { i in
+                    HStack(alignment: .top, spacing: 16) {
+                        Text(rows[i].0).foregroundStyle(Skin.fg2(light)).frame(width: 72, alignment: .leading)
+                        Text(rows[i].1).lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.subheadline)
+                    .padding(.vertical, 12)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(light ? Color.black.opacity(0.1) : Color.white.opacity(0.15)).frame(height: 0.5)
+                    }
+                }
+            }
         }
     }
 
     // MARK: 进度和按钮
 
-    private var controls: some View {
-        VStack(spacing: 10) {
-            Slider(value: Binding(get: { dragging ? dragValue : min(player.position, max(1, player.duration)) },
-                                  set: { dragValue = $0 }),
-                   in: 0...max(1, player.duration),
-                   onEditingChanged: { editing in
-                       if editing {
-                           dragValue = player.position
-                           dragging = true
-                       } else {
-                           player.seek(dragValue)
-                           dragging = false
-                       }
-                   })
-            .tint(.white)
-            HStack {
-                Text(Theme.timeText(dragging ? dragValue : player.position))
-                Spacer()
-                Text("-" + Theme.timeText(max(0, player.duration - (dragging ? dragValue : player.position))))
+    private func controls(compact: Bool) -> some View {
+        let pos = dragging ? dragValue : min(player.position, max(1, player.duration))
+        let slider = Slider(value: Binding(get: { pos }, set: { dragValue = $0 }),
+                            in: 0...max(1, player.duration),
+                            onEditingChanged: { editing in
+                                if editing {
+                                    dragValue = player.position
+                                    dragging = true
+                                } else {
+                                    player.seek(dragValue)
+                                    dragging = false
+                                }
+                            })
+        return VStack(spacing: compact ? 0 : 6) {
+            if compact {
+                HStack(spacing: 8) {
+                    Text(Theme.timeText(pos)).font(.caption.monospacedDigit()).foregroundStyle(Skin.fg2(light))
+                    slider
+                    Text(Theme.timeText(player.duration)).font(.caption.monospacedDigit()).foregroundStyle(Skin.fg2(light))
+                }
+            } else {
+                slider
+                HStack {
+                    Text(Theme.timeText(pos))
+                    Spacer()
+                    Text(Theme.timeText(player.duration))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Skin.fg2(light))
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.6))
             HStack {
                 Button { player.cycleMode() } label: {
                     Image(systemName: player.library.playMode.icon).font(.title3)
+                        .foregroundStyle(light ? Color(hex: "#6E6E73")! : Skin.fg(light))
+                        .frame(width: 46, height: 46)
                 }
                 Spacer()
-                Button { player.prev() } label: { Image(systemName: "backward.fill").font(.title) }
+                Button { player.prev() } label: { Image(systemName: "backward.fill").font(.title).frame(width: 56, height: 56) }
                 Spacer()
                 Button { player.togglePlay() } label: {
-                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 68))
+                    GlassPlayButton(playing: player.isPlaying, light: light).equatable()
                 }
+                .buttonStyle(.plain)
+                .padding(-8)
                 Spacer()
-                Button { player.next() } label: { Image(systemName: "forward.fill").font(.title) }
+                Button { player.next() } label: { Image(systemName: "forward.fill").font(.title).frame(width: 56, height: 56) }
                 Spacer()
-                Button { ui.playerSheet = .queue } label: { Image(systemName: "list.bullet").font(.title3) }
+                Button { ui.playerSheet = .queue } label: {
+                    Image(systemName: "list.bullet").font(.title3)
+                        .foregroundStyle(light ? Color(hex: "#6E6E73")! : Skin.fg(light))
+                        .frame(width: 46, height: 46)
+                }
             }
-            .padding(.horizontal, 6)
+            .padding(.top, compact ? 0 : 6)
+            .padding(.bottom, compact ? 4 : 20)
         }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 24)
     }
 }

@@ -32,7 +32,7 @@ struct SearchTab: View {
                         ForEach(artists.prefix(5)) { g in
                             NavigationLink(value: Route.artist(g.name)) {
                                 HStack {
-                                    CoverImg(cover: g.cover, color: g.color, size: 40, circle: true)
+                                    ArtistImg(name: g.name, cover: g.cover, color: g.color, size: 40)
                                     Text(g.name)
                                 }
                             }

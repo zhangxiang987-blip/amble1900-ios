@@ -54,7 +54,7 @@ struct ArtistsPage: View {
         List(Groups.artistGroups(player.library.songs)) { g in
             NavigationLink(value: Route.artist(g.name)) {
                 HStack(spacing: 12) {
-                    CoverImg(cover: g.cover, color: g.color, size: 48, circle: true)
+                    ArtistImg(name: g.name, cover: g.cover, color: g.color, size: 48)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(g.name).lineLimit(1)
                         Text("\(g.count) 首").font(.caption).foregroundStyle(.secondary)
@@ -69,14 +69,23 @@ struct ArtistsPage: View {
 
 struct ArtistPage: View {
     @Environment(PlayerService.self) private var player
+    @Environment(UIState.self) private var ui
     let name: String
 
     var body: some View {
         let songs = Groups.songsOfArtist(player.library.songs, name)
         let albums = Groups.albumGroups(songs)
+        let first = songs.first(where: { !$0.cover.isEmpty }) ?? songs.first
         List {
             Section {
-                PlayButtons(songs: songs).listRowSeparator(.hidden)
+                VStack(spacing: 12) {
+                    ArtistImg(name: name, cover: first?.cover ?? "", color: first?.color ?? "", size: 160)
+                        .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                    Text("\(songs.count) 首歌曲").font(.subheadline).foregroundStyle(.secondary)
+                    PlayButtons(songs: songs)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowSeparator(.hidden)
             }
             if albums.count > 1 || (albums.first.map { $0.name != UNKNOWN_ALBUM } ?? false) {
                 Section("专辑") {
@@ -101,6 +110,15 @@ struct ArtistPage: View {
         }
         .listStyle(.plain)
         .navigationTitle(name)
+        .toolbar {
+            if name != UNKNOWN_ARTIST {
+                Menu {
+                    Button {
+                        ui.mainSheet = .art(ArtTarget(isArtist: true, artist: name, album: "", songIds: []))
+                    } label: { Label("更换歌手照片", systemImage: "person.crop.circle") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
     }
 }
 
@@ -142,6 +160,7 @@ struct AlbumsPage: View {
 
 struct AlbumPage: View {
     @Environment(PlayerService.self) private var player
+    @Environment(UIState.self) private var ui
     let name: String
 
     var body: some View {
@@ -166,6 +185,15 @@ struct AlbumPage: View {
         }
         .listStyle(.plain)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Menu {
+                Button {
+                    ui.mainSheet = .art(ArtTarget(isArtist: false, artist: first?.artist ?? "",
+                                                  album: name == UNKNOWN_ALBUM ? (first?.title ?? "") : name,
+                                                  songIds: songs.map(\.id)))
+                } label: { Label("更换封面", systemImage: "photo") }
+            } label: { Image(systemName: "ellipsis.circle") }
+        }
     }
 }
 
