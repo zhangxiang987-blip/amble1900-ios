@@ -558,6 +558,8 @@ final class LibraryStore {
             update(s.id) { $0 = s }
         }
         tagFix = 1
+        // 之前按错的名字（「01」之类）找过照片，没找到的歌手全部重新找一次
+        artistTried = []
         save()
         return fixed.count
     }

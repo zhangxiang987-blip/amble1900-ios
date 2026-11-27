@@ -23,6 +23,8 @@ final class PlayerService {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lyricsRunning = false
     @ObservationIgnored private var artRunning = false
+    /// 「下一首播放」加的歌（最后加的先放），next() 先放它们
+    @ObservationIgnored private var upNext: [String] = []
     @ObservationIgnored private var transJobs = Set<String>()
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var volumeObs: NSKeyValueObservation?
@@ -85,6 +87,7 @@ final class PlayerService {
     func playList(_ ids: [String], startId: String) {
         guard !ids.isEmpty else { return }
         library.queue = ids
+        upNext = []
         let i = ids.firstIndex(of: startId) ?? 0
         load(i, autoPlay: true)
     }
@@ -105,7 +108,13 @@ final class PlayerService {
     /// 插到当前这首后面
     func playNext(_ id: String) {
         var q = library.queue
-        if let cur = current?.id, q.firstIndex(of: id) != nil, id == cur { return }
+        if let cur = current?.id, id == cur {
+            toast = "正在播放这首"
+            return
+        }
+        // 随机模式下「下一首」也要先放这些歌
+        upNext.removeAll { $0 == id }
+        upNext.insert(id, at: 0)
         if let i = q.firstIndex(of: id) {
             q.remove(at: i)
             if i < library.queuePos { library.queuePos -= 1 }
@@ -198,6 +207,14 @@ final class PlayerService {
         let n = library.queue.count
         guard n > 0 else { return }
         let cur = library.queuePos
+        // 「下一首播放」加进来的歌优先（随机模式也一样）
+        while let id = upNext.first {
+            upNext.removeFirst()
+            if let i = library.queue.firstIndex(of: id), i != cur {
+                load(i, autoPlay: true)
+                return
+            }
+        }
         var target = (cur + 1) % n
         if library.playMode == .shuffle && n > 1 {
             repeat { target = Int.random(in: 0..<n) } while target == cur
@@ -518,6 +535,24 @@ final class PlayerService {
             library.save()
             artRunning = false
         }
+        // 歌手照片先找（歌手少、在艺人列表里最显眼），再补专辑封面
+        var fails = 0
+        for name in library.needArtistPhoto() {
+            let url: String?
+            do {
+                let titles = library.songs.filter { $0.artist.hasPrefix(name) }.map(\.title)
+                url = try await OnlineArt.findArtistPhoto(name, titles: titles)
+                fails = 0
+            } catch {
+                fails += 1
+                if fails >= 3 { break }
+                continue
+            }
+            if let url, let img = try? await OnlineArt.download(url) {
+                library.saveArtistImage(name, img)
+            }
+            library.markArtistTried(name)
+        }
         // 同一张专辑只查一次，查到的图给这张专辑里所有没封面的歌
         var groups: [String: [String]] = [:]
         var order: [String] = []
@@ -526,7 +561,7 @@ final class PlayerService {
             if groups[k] == nil { order.append(k) }
             groups[k, default: []].append(s.id)
         }
-        var fails = 0
+        fails = 0
         var done = 0
         for k in order {
             guard let ids = groups[k], let s0 = library.byId(ids[0]) else { continue }
@@ -550,23 +585,6 @@ final class PlayerService {
             for id in ids { library.update(id) { $0.artTried = true } }
             done += 1
             if done % 10 == 0 { library.save() }
-        }
-        fails = 0
-        for name in library.needArtistPhoto() {
-            let url: String?
-            do {
-                let titles = library.songs.filter { $0.artist.hasPrefix(name) }.map(\.title)
-                url = try await OnlineArt.findArtistPhoto(name, titles: titles)
-                fails = 0
-            } catch {
-                fails += 1
-                if fails >= 3 { break }
-                continue
-            }
-            if let url, let img = try? await OnlineArt.download(url) {
-                library.saveArtistImage(name, img)
-            }
-            library.markArtistTried(name)
         }
     }
 

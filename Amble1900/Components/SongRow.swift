@@ -12,7 +12,9 @@ struct SongRow: View {
 
     var body: some View {
         let playing = player.current?.id == song.id
-        HStack(spacing: 12) {
+        HStack(spacing: 4) {
+            // 点歌名区域播放；「…」菜单在点击区域外面，免得点菜单变成了播放
+            HStack(spacing: 12) {
             if let index {
                 Text("\(index)")
                     .font(.callout.monospacedDigit())
@@ -37,10 +39,11 @@ struct SongRow: View {
                     .font(.caption)
                     .foregroundStyle(Theme.accent)
             }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
             menu
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
     }
 
     private var subtitle: String {

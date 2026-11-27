@@ -160,9 +160,11 @@ enum OnlineArt {
         guard !artist.isEmpty, artist != UNKNOWN_ARTIST else { return nil }
         let want = artKey(artist)
         var lastErr: Error?
+        var okCount = 0
         do {
             let r = try await json(QqResp.self, "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=\(enc(artist))",
                                    referer: "https://y.qq.com/")
+            okCount += 1
             for s in r.data?.singer?.itemlist ?? [] {
                 if let mid = s.mid, artKey(s.name ?? "") == want {
                     return "https://y.gtimg.cn/music/photo_new/T001R800x800M000\(mid).jpg"
@@ -174,6 +176,7 @@ enum OnlineArt {
         do {
             let r = try await json(NeResp.self, "https://music.163.com/api/cloudsearch/pc?type=100&limit=5&offset=0&s=\(enc(artist))",
                                    referer: "https://music.163.com/")
+            okCount += 1
             for a in r.result?.artists ?? [] {
                 let names = [a.name ?? ""] + (a.alias ?? [])
                 if let pic = a.picUrl, !neDefault(pic), names.contains(where: { artKey($0) == want }) {
@@ -183,25 +186,34 @@ enum OnlineArt {
         } catch {
             lastErr = error
         }
-        do {
-            return try await deezerPhoto(artist, titles: titles)
-        } catch {
-            // 三个都连不上才算失败（让调用方知道是网络问题）
-            if let lastErr { throw lastErr }
-            return nil
-        }
+        if let pic = try? await deezerPhoto(artist, titles: titles) { return pic }
+        // QQ 音乐和网易云都连不上才算网络失败（让调用方知道，下次再试）
+        if okCount == 0, deezerDown, let lastErr { throw lastErr }
+        return nil
     }
+
+    /// Deezer 在国内经常连不上：连不上一次，这次运行就不再试，免得每位歌手都等超时
+    private static var deezerDown = false
 
     /// Deezer：名字对上就用；名字不同（Deezer 把周杰伦写成 Jay Chou）时，要它的热门歌里有我们这位歌手的歌才算同一个人
     private static func deezerPhoto(_ artist: String, titles: [String]) async throws -> String? {
-        let r = try await json(DeezerResp.self, "https://api.deezer.com/search/artist?q=\(enc(artist))&limit=3")
+        if deezerDown { return nil }
+        let r: DeezerResp
+        do {
+            let data = try await get("https://api.deezer.com/search/artist?q=\(enc(artist))&limit=3", timeout: 5)
+            guard let v = try? JSONDecoder().decode(DeezerResp.self, from: data) else { return nil }
+            r = v
+        } catch {
+            deezerDown = true
+            return nil
+        }
         let mine = Set(titles.map { artKey($0) }.filter { !$0.isEmpty })
         for a in r.data ?? [] {
             // 没有照片时返回 /images/artist//... 的灰色占位图
             guard let pic = a.picture_xl, !pic.isEmpty, !pic.contains("/artist//") else { continue }
             if artKey(a.name ?? "") == artKey(artist) { return pic }
-            guard let id = a.id, !mine.isEmpty else { continue }
-            let top = try await json(DeezerTracks.self, "https://api.deezer.com/artist/\(id)/top?limit=50")
+            guard let id = a.id, !mine.isEmpty,
+                  let top = try? await json(DeezerTracks.self, "https://api.deezer.com/artist/\(id)/top?limit=50") else { continue }
             if (top.data ?? []).contains(where: { mine.contains(artKey($0.title ?? "")) }) { return pic }
         }
         return nil
