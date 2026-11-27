@@ -12,7 +12,14 @@ struct PlayerView: View {
     @State private var dragging = false
     @State private var dragValue: Double = 0
 
-    private var light: Bool { scheme == .light }
+    /// 直接按皮肤设置定，不只看系统传下来的深浅色（全屏页的深浅色有时不会马上更新）
+    private var light: Bool {
+        switch player.library.skinMode {
+        case "silver": return true
+        case "vinyl": return false
+        default: return scheme == .light
+        }
+    }
     private static let lossless: Set<String> = ["FLAC", "WAV", "APE", "ALAC", "AIFF"]
 
     var body: some View {
@@ -26,6 +33,7 @@ struct PlayerView: View {
         }
         .foregroundStyle(Skin.fg(light))
         .tint(Skin.fg(light))
+        .environment(\.colorScheme, light ? .light : .dark) // 歌词、频谱等子视图也跟着皮肤
         .sheet(item: $uiB.playerSheet) { sh in
             SheetHost(sheet: sh).environment(player).environment(ui)
         }
