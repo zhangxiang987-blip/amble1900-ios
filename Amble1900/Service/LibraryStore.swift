@@ -749,7 +749,9 @@ enum Importer {
         let fileName = "\(id).m4a"
         let dest = dirs.music.appendingPathComponent(fileName)
         let srcSize = fileSize(src)
+        let t0 = Date()
         guard let info = AudioConvert.convert(src, to: dest) else { return nil }
+        AudioConvert.log(String(format: "成功（%.1f 秒）", Date().timeIntervalSince(t0)) + src.lastPathComponent)
         if move { try? FileManager.default.removeItem(at: src) } // 从文件共享导入 = 移动，转好后原文件不留
 
         let guess = guessFromFileName(src.lastPathComponent)
