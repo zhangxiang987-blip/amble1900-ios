@@ -63,17 +63,16 @@ struct PlaylistPicker: View {
         let lib = player.library
         NavigationStack {
             List {
-                Section {
-                    HStack {
-                        TextField("新建播放列表", text: $newName)
-                        Button("创建并加入") {
-                            let n = newName.trimmingCharacters(in: .whitespaces)
-                            guard !n.isEmpty else { return }
-                            let p = lib.createPlaylist(n)
-                            add(p.id, p.name)
-                        }
-                        .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                // 输入框和按钮各占一行，窄屏上字不会被挤掉
+                Section("新建播放列表") {
+                    TextField("输入播放列表名称", text: $newName)
+                        .submitLabel(.done)
+                        .onSubmit(create)
+                    Button(action: create) {
+                        Label("创建并加入", systemImage: "plus.circle.fill")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 Section {
                     Button { add(LIKES_ID, "喜欢") } label: { Label("喜欢", systemImage: "heart.fill") }
@@ -94,6 +93,13 @@ struct PlaylistPicker: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("取消") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func create() {
+        let n = newName.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        let p = player.library.createPlaylist(n)
+        add(p.id, p.name)
     }
 
     private func add(_ pid: String, _ name: String) {
