@@ -122,7 +122,7 @@ struct PlayerView: View {
                             .onChange(of: g.size.height) { _, h in barH = h }
                     })
                     .offset(x: p0 * rightW)
-                    .opacity(max(0, 1 + p0 * 1.2))
+                    .opacity(Double(max(0, 1 + p0 * 1.2)))
                     .allowsHitTesting(p0 > -0.5)
             }
             .background(GeometryReader { g in
