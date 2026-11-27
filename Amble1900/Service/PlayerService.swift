@@ -26,6 +26,10 @@ final class PlayerService {
     /// 「下一首播放」加的歌（最后加的先放），next() 先放它们
     @ObservationIgnored private var upNext: [String] = []
     @ObservationIgnored private var transJobs = Set<String>()
+    @ObservationIgnored private var vocalJobs = Set<String>()   // 正在分析歌声的歌词文件
+    @ObservationIgnored private var vocalFailed = Set<String>() // 本次运行分析失败过的，不再反复重试
+    /// 正在识别歌声节奏的歌曲 id（歌词页显示提示）
+    private(set) var vocalBusy = ""
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var volumeObs: NSKeyValueObservation?
     @ObservationIgnored private var volDb: Double = 0      // 系统音量比满音量低多少 dB（响度补偿用）
@@ -479,11 +483,16 @@ final class PlayerService {
         if let fresh = library.byId(cur.id) { current = fresh }
         lyrics = lyricsOf(current ?? cur)
         lyricRate = Lyrics.songRate(lyrics)
-        if let s = current { ensureTrans(s) }
+        if let s = current {
+            ensureTrans(s)
+            autoAlign(s)
+        }
     }
 
     private func lyricsOf(_ s: Song) -> [LyricLine] {
-        var lines = Lyrics.load(library.lyricsURL(s))
+        var lines: [LyricLine] = []
+        if library.autoLyricsValid(s.lrc) { lines = Lyrics.load(library.autoLyricsURL(s.lrc)) } // 歌声校准过的版本
+        if lines.isEmpty { lines = Lyrics.load(library.lyricsURL(s)) }
         if !lines.isEmpty && library.showTrans && !s.lrc.isEmpty {
             let pairs = library.loadTrans(s.lrc)
             if !pairs.isEmpty {
@@ -501,6 +510,42 @@ final class PlayerService {
             r.words = l.words?.map { LyricWord(time: $0.time, text: T2S.toSimplified($0.text)) }
             return r
         }
+    }
+
+    /// 后台分析歌声，给滚动歌词自动校准时间（整体偏移 + 每句的开始 / 结束），结果缓存成 .v1.auto 文件。
+    /// 歌词本身已带逐字时间、或只是纯文本的，不处理（对应鸿蒙版 PlayerService.autoAlign）
+    private func autoAlign(_ song: Song) {
+        let lrc = song.lrc
+        guard !lrc.isEmpty, !vocalJobs.contains(lrc), !vocalFailed.contains(lrc),
+              !library.autoLyricsValid(lrc) else { return }
+        let lines = Lyrics.load(library.lyricsURL(song))
+        guard lines.count >= 3, lines[0].time >= 0, !lines.contains(where: { !($0.words ?? []).isEmpty }) else { return }
+        vocalJobs.insert(lrc)
+        vocalBusy = song.id
+        let url = library.audioURL(song)
+        let stamp = lrcDate(song)
+        Task { @MainActor in
+            let result = await Task.detached(priority: .utility) { () -> String? in
+                guard let feat = VocalAlign.analyze(url) else { return nil }
+                let r = VocalAlign.align(lines, feat)
+                return r.stats.lines > 0 ? r.lrc : nil
+            }.value
+            self.vocalJobs.remove(lrc)
+            if self.vocalBusy == song.id { self.vocalBusy = "" }
+            guard let text = result else {
+                self.vocalFailed.insert(lrc)
+                return
+            }
+            // 分析期间歌词被换掉了：结果作废
+            guard let now = self.library.byId(song.id), now.lrc == lrc, self.lrcDate(now) == stamp else { return }
+            self.library.saveAutoLyrics(lrc, text)
+            if self.current?.lrc == lrc { self.reloadLyrics() }
+        }
+    }
+
+    private func lrcDate(_ s: Song) -> Date? {
+        guard let u = library.lyricsURL(s) else { return nil }
+        return (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date
     }
 
     /// 双语歌词：当前歌词还没找过翻译时，去网易云找同一首歌的译文（每份歌词只找一次）

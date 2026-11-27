@@ -35,7 +35,17 @@ struct LyricsView: View {
                 .frame(maxWidth: .infinity)
             }
         } else {
-            TimedLyrics(lines: lines, light: light)
+            VStack(spacing: 0) {
+                TimedLyrics(lines: lines, light: light)
+                // 自动识别歌声节奏时的提示，识别完自动消失
+                if let id = player.current?.id, player.vocalBusy == id {
+                    Text("正在识别歌声节奏…")
+                        .font(.caption)
+                        .foregroundStyle(Color(hex: "#6E6E73")!)
+                        .padding(.top, 4)
+                        .padding(.bottom, 2)
+                }
+            }
         }
     }
 }

@@ -1,2 +1,3 @@
 // Swift ↔ C 桥接头文件
 #include "FxBridge.h"
+#include "VocalBridge.h"

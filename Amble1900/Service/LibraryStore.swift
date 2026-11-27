@@ -193,6 +193,25 @@ final class LibraryStore {
         dirs.lyrics.appendingPathComponent(lrc + ".tr.json")
     }
 
+    /// 按歌声自动校准后的歌词缓存（v1 = 算法版本，改算法时换版本号即可让旧缓存失效）
+    func autoLyricsURL(_ lrc: String) -> URL {
+        dirs.lyrics.appendingPathComponent(lrc + ".v1.auto")
+    }
+
+    /// 缓存存在且不比原歌词旧（原歌词被覆盖重写后要重新分析）
+    func autoLyricsValid(_ lrc: String) -> Bool {
+        guard !lrc.isEmpty else { return false }
+        let fm = FileManager.default
+        guard let a = try? fm.attributesOfItem(atPath: autoLyricsURL(lrc).path)[.modificationDate] as? Date,
+              let o = try? fm.attributesOfItem(atPath: dirs.lyrics.appendingPathComponent(lrc).path)[.modificationDate] as? Date
+        else { return false }
+        return a >= o
+    }
+
+    func saveAutoLyrics(_ lrc: String, _ text: String) {
+        try? text.data(using: .utf8)?.write(to: autoLyricsURL(lrc), options: .atomic)
+    }
+
     // MARK: 歌词
 
     /// 保存歌词文本，返回歌词行数（0 = 没有可用歌词，不保存）
@@ -208,6 +227,7 @@ final class LibraryStore {
             return 0
         }
         try? FileManager.default.removeItem(at: transURL(name)) // 换了歌词，旧翻译作废
+        try? FileManager.default.removeItem(at: autoLyricsURL(name)) // 旧的歌声校准也作废
         update(songId) { $0.lrc = name }
         save()
         return n
@@ -241,6 +261,7 @@ final class LibraryStore {
             if let l = lyricsURL(s) {
                 try? fm.removeItem(at: l)
                 try? fm.removeItem(at: transURL(s.lrc))
+                try? fm.removeItem(at: autoLyricsURL(s.lrc))
             }
         }
         songs.removeAll { ids.contains($0.id) }
