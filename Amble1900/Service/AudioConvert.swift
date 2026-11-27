@@ -16,9 +16,33 @@ enum AudioConvert {
         var durationMs: Double = 0
     }
 
+    /// 转换失败的原因写进文稿里的「amble1900 导入日志.txt」（电脑上用文件共享能看到）
+    static func log(_ line: String) {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = docs.appendingPathComponent("amble1900 导入日志.txt")
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let text = "\(f.string(from: Date()))  \(line)\n"
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile()
+            h.write(text.data(using: .utf8) ?? Data())
+            try? h.close()
+        } else {
+            try? text.data(using: .utf8)?.write(to: url)
+        }
+    }
+
     /// 把 src 转成 dest（.m4a）。失败返回 nil，并删掉写了一半的 dest
     static func convert(_ src: URL, to dest: URL) -> Info? {
-        guard let h = src.path.withCString({ amb_dec_open($0) }) else { return nil }
+        let name = src.lastPathComponent
+        guard FileManager.default.isReadableFile(atPath: src.path) else {
+            log("失败（文件读不了）\(name)")
+            return nil
+        }
+        guard let h = src.path.withCString({ amb_dec_open($0) }) else {
+            log("失败（解码器打不开）\(name)")
+            return nil
+        }
         defer { amb_dec_close(h) }
         var info = Info()
         info.title = tag(h, "title")
@@ -52,10 +76,14 @@ enum AudioConvert {
             ]
         }
         guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false),
-              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 32768) else { return nil }
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 32768) else {
+            log("失败（格式不对 \(rate) Hz）\(name)")
+            return nil
+        }
         try? FileManager.default.removeItem(at: dest)
         var total = 0
         var ok = true
+        var why = ""
         do {
             let out = try AVAudioFile(forWriting: dest, settings: settings,
                                       commonFormat: .pcmFormatFloat32, interleaved: false)
@@ -64,6 +92,7 @@ enum AudioConvert {
                 let got = Int(amb_dec_read(h, ch[0], ch[1], Int32(buf.frameCapacity)))
                 if got < 0 {
                     ok = total > Int(rate) * 10 // 中途坏了：已经转出 10 秒以上就留着前面的
+                    why = "解码出错，在第 \(Int(Double(total) / rate)) 秒"
                     break
                 }
                 if got == 0 { break }
@@ -73,11 +102,14 @@ enum AudioConvert {
             }
         } catch {
             ok = false
+            why = "写文件出错，在第 \(Int(Double(total) / rate)) 秒：\(error.localizedDescription)（\((error as NSError).code)）"
         }
         if !ok || total == 0 {
+            log("失败（\(why.isEmpty ? "没有解出声音" : why)，\(lossless ? "ALAC" : "AAC") \(Int(rate)) Hz \(bits) bit）\(name)")
             try? FileManager.default.removeItem(at: dest)
             return nil
         }
+        if !why.isEmpty { log("部分成功（\(why)）\(name)") }
         info.durationMs = Double(total) / rate * 1000
         return info
     }
