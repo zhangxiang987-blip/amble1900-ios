@@ -586,6 +586,7 @@ final class PlayerService {
     func setSkin(_ mode: String) {
         library.skinMode = mode
         library.save()
+        Skin.apply(mode)
     }
 
     /// 后台自动配歌词：没 lrc 且没找过的歌依次联网找（对应鸿蒙版 PlayerService.onlineLyrics）

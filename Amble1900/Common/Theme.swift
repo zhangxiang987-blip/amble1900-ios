@@ -21,12 +21,18 @@ enum Skin {
     static let modes = ["auto", "vinyl", "silver"]
     static let names = ["跟随系统（深色黑胶 / 浅色银白）", "黑胶（全局深色）", "银白（全局浅色磨砂）"]
 
-    /// 给整个 App 用的深浅色；nil = 跟随系统
-    static func scheme(_ mode: String) -> ColorScheme? {
+    /// 换皮肤：直接改窗口的深浅色。SwiftUI 的 preferredColorScheme 对已经打开的播放页、弹出面板不会马上生效，
+    /// 切回「跟随系统」时也不会恢复，所以不用它。窗口上的设置会传给所有页面和弹出层，立即生效。
+    static func apply(_ mode: String) {
+        let style: UIUserInterfaceStyle
         switch mode {
-        case "vinyl": return .dark
-        case "silver": return .light
-        default: return nil
+        case "vinyl": style = .dark
+        case "silver": style = .light
+        default: style = .unspecified
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for w in ws.windows { w.overrideUserInterfaceStyle = style }
         }
     }
 

@@ -39,7 +39,7 @@ struct Amble1900App: App {
             ContentView()
                 .environment(player)
                 .tint(Theme.accent)
-                .preferredColorScheme(Skin.scheme(player.library.skinMode))
+                .onAppear { Skin.apply(player.library.skinMode) }
         }
     }
 }
