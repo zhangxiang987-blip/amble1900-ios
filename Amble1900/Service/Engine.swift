@@ -29,7 +29,7 @@ final class AudioEngine {
     /// 创建音效节点并连好输出（启动时调一次）
     func setup() async {
         FxAudioUnit.register()
-        if let unit = try? await AVAudioUnit.instantiate(with: FxAudioUnit.desc, options: [.loadInProcess]) {
+        if let unit = try? await AVAudioUnit.instantiate(with: FxAudioUnit.desc, options: []) {
             fxNode = unit
             fxUnit = unit.auAudioUnit as? FxAudioUnit
             engine.attach(unit)
