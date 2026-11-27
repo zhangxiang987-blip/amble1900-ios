@@ -169,11 +169,7 @@ struct PlayerView: View {
                 }
             }
             Menu {
-                Picker("皮肤", selection: Binding(get: { player.library.skinMode }, set: { player.setSkin($0) })) {
-                    ForEach(Skin.modes.indices, id: \.self) { i in
-                        Text(Skin.names[i]).tag(Skin.modes[i])
-                    }
-                }
+                SkinButtons()
             } label: {
                 Image(systemName: "circle.lefthalf.filled").font(.title3).frame(width: 44, height: 44)
             }

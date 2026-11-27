@@ -16,6 +16,23 @@ enum Theme {
     }
 }
 
+/// 菜单里的皮肤选项：用普通按钮 + 对勾，不用 Picker（Picker 在换深浅色时会把旧选项又选回去）
+struct SkinButtons: View {
+    @Environment(PlayerService.self) private var player
+    var body: some View {
+        ForEach(Skin.modes.indices, id: \.self) { i in
+            let m = Skin.modes[i]
+            Button { player.setSkin(m) } label: {
+                if player.library.skinMode == m {
+                    Label(Skin.names[i], systemImage: "checkmark")
+                } else {
+                    Text(Skin.names[i])
+                }
+            }
+        }
+    }
+}
+
 /// 皮肤（对应鸿蒙版 common/Skin.ets）：跟随系统（深色 = 黑胶，浅色 = 银白）/ 黑胶（全局深色）/ 银白（全局浅色）
 enum Skin {
     static let modes = ["auto", "vinyl", "silver"]

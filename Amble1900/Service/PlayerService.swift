@@ -608,9 +608,13 @@ final class PlayerService {
 
     /// 皮肤：auto 跟随系统 / vinyl 黑胶 / silver 银白
     func setSkin(_ mode: String) {
+        guard mode != library.skinMode else { return }
         library.skinMode = mode
         library.save()
-        Skin.apply(mode)
+        // 等菜单收起再改窗口深浅色：菜单还在收起动画时改，菜单会重建，把旧选项又选回去
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            Skin.apply(self?.library.skinMode ?? mode)
+        }
     }
 
     /// 后台自动配歌词：没 lrc 且没找过的歌依次联网找（对应鸿蒙版 PlayerService.onlineLyrics）
