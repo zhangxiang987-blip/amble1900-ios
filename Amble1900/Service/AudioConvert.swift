@@ -57,8 +57,8 @@ enum AudioConvert {
 
         let rate = Double(amb_dec_sample_rate(h))
         let bits = Int(amb_dec_bits(h))
-        // AAC 最高 48 kHz，更高的采样率也存成 ALAC
-        let lossless = amb_dec_lossless(h) || rate > 48000
+        // 256k AAC 只能用 44.1 / 48 kHz（更低的采样率不允许这么高的码率，更高的 AAC 不支持），其他采样率存成 ALAC
+        let lossless = amb_dec_lossless(h) || rate < 44100 || rate > 48000
         let settings: [String: Any]
         if lossless {
             settings = [
