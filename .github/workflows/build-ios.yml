@@ -26,7 +26,7 @@ jobs:
 
       - name: 编译（不签名）
         run: |
-          set -o pipefail
+          status=0
           xcodebuild \
             -project Amble1900.xcodeproj \
             -scheme Amble1900 \
@@ -35,8 +35,18 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphoneos/Amble1900.app
+            build > build.log 2>&1 || status=$?
+          # 编译错误写成 GitHub 注释（Annotations），在运行页面顶部就能看到
+          grep -E "error:" build.log | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error::${line#$GITHUB_WORKSPACE/}"
+          done
+          grep -E "BUILD (SUCCEEDED|FAILED)" build.log || true
+          if [ "$status" -ne 0 ]; then
+            tail -40 build.log
+            exit "$status"
+          fi
+          # 一定要有程序本体，只有资源文件的 .app 装不了
+          test -f build/Build/Products/Release-iphoneos/Amble1900.app/Amble1900
 
       - name: 打包 ipa
         run: |
