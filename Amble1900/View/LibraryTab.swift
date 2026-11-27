@@ -58,11 +58,11 @@ struct LibraryTab: View {
                     Button { importInbox() } label: {
                         Label(inboxCount > 0 ? "从文件共享导入（\(inboxCount) 个文件）" : "从文件共享导入", systemImage: "externaldrive.badge.plus")
                     }
-                    Button { ui.mainSheet = .effects } label: { Label("音效", systemImage: "dial.medium") }
+                    Button { ui.mainSheet = .effects } label: { Label("音效", image: "ic_eq") }
                     Menu {
                         SkinButtons()
                     } label: {
-                        Label("皮肤", systemImage: "circle.lefthalf.filled")
+                        Label("皮肤", image: "ic_skin")
                     }
                 } label: {
                     Label("导入", systemImage: "plus")

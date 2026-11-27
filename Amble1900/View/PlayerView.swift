@@ -165,13 +165,13 @@ struct PlayerView: View {
             if landscapeNow {
                 // 这次打开的播放页改回竖屏（关掉再打开又跟随系统旋转）
                 Button { AppDelegate.allowLandscape(false) } label: {
-                    Image(systemName: "rectangle.portrait.rotate").font(.title3).frame(width: 44, height: 44)
+                    Image("ic_rotate").resizable().frame(width: 24, height: 24).frame(width: 44, height: 44)
                 }
             }
             Menu {
                 SkinButtons()
             } label: {
-                Image(systemName: "circle.lefthalf.filled").font(.title3).frame(width: 44, height: 44)
+                Image("ic_skin").resizable().frame(width: 24, height: 24).frame(width: 44, height: 44)
             }
             Menu {
                 if let s {
@@ -188,7 +188,7 @@ struct PlayerView: View {
                                                         songIds: s.album.isEmpty ? [s.id] : ids))
                     } label: { Label("更换封面", systemImage: "photo") }
                 }
-                Button { ui.playerSheet = .effects } label: { Label("音效", systemImage: "dial.medium") }
+                Button { ui.playerSheet = .effects } label: { Label("音效", image: "ic_eq") }
                 Picker(selection: Binding(get: { player.library.specStyle },
                                           set: { player.setSpectrum(on: true, style: $0) })) {
                     ForEach(0..<Spectrum.styles.count, id: \.self) { i in
@@ -234,7 +234,7 @@ struct PlayerView: View {
                 Spacer(minLength: 0)
                 if let s {
                     Button { ui.playerSheet = .effects } label: {
-                        Image(systemName: "dial.medium").font(.title3).frame(width: 40, height: 36)
+                        Image("ic_eq").resizable().frame(width: 24, height: 24).frame(width: 40, height: 36)
                     }
                     Button { ui.playerSheet = .addToPlaylist([s.id]) } label: {
                         Image(systemName: "text.badge.plus").font(.title3).frame(width: 40, height: 36)
@@ -242,6 +242,7 @@ struct PlayerView: View {
                 }
             }
             lyricOrSpectrum
+                .padding(.top, landscapeNow ? 18 : 0) // 横屏频谱 / 歌词离歌名远一点，往下放
         }
     }
 
