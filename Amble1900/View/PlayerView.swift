@@ -76,6 +76,15 @@ struct PlayerView: View {
                     Button { ui.playerSheet = .editInfo([s.id]) } label: { Label("编辑歌曲信息", systemImage: "pencil") }
                 }
                 Button { ui.playerSheet = .effects } label: { Label("音效", systemImage: "slider.vertical.3") }
+                Picker(selection: Binding(get: { player.library.specStyle },
+                                          set: { player.setSpectrum(on: true, style: $0) })) {
+                    ForEach(0..<Spectrum.styles.count, id: \.self) { i in
+                        Text(Spectrum.styles[i]).tag(i)
+                    }
+                } label: {
+                    Label("频谱样式", systemImage: "waveform")
+                }
+                .pickerStyle(.menu)
             } label: {
                 Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44)
             }
@@ -113,13 +122,27 @@ struct PlayerView: View {
                     }
                 }
                 .padding(.horizontal, 32)
-                currentLine
-                    .padding(.horizontal, 32)
-                    .onTapGesture { withAnimation { page = 1 } }
+                lyricOrSpectrum
                 Spacer(minLength: 0)
             }
             .frame(width: g.size.width, height: g.size.height)
         }
+    }
+
+    /// 艺人行下面那一行：点一下在「当前歌词」和「频谱」之间切换（同鸿蒙版）
+    private var lyricOrSpectrum: some View {
+        Group {
+            if player.library.specOn {
+                SpectrumView(style: player.library.specStyle)
+                    .frame(height: 44)
+                    .padding(.horizontal, 32 - Spectrum.padX)
+            } else {
+                currentLine
+                    .padding(.horizontal, 32)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { player.setSpectrum(on: !player.library.specOn) }
     }
 
     /// 封面页下面显示当前一句歌词

@@ -262,16 +262,88 @@ struct LyricSearchSheet: View {
     }
 }
 
-/// 音效（对应鸿蒙版 components/EffectsSheet.ets）：第一版是 10 段均衡器 + 11 个预设 + 前级
+/// 音效（对应鸿蒙版 components/EffectsSheet.ets）：均衡器页 + 音效页
 struct EffectsSheet: View {
     @Environment(PlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
+    @State private var tab = 0
 
     var body: some View {
+        NavigationStack {
+            Group {
+                if tab == 0 { eqPage } else { fxPage }
+            }
+            .navigationTitle("音效")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("", selection: $tab) {
+                        Text("均衡器").tag(0)
+                        Text("音效").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 180)
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    // 响度补偿、交叉馈送、宽度、音量均衡
+    private var fxPage: some View {
+        let fx = player.library.fx
+        return List {
+            Section {
+                Toggle("响度补偿", isOn: Binding(get: { fx.loudness }, set: { v in change { $0.loudness = v } }))
+            } footer: {
+                Text("音量调小时自动补一点低音和高音，小声听也不发闷（按系统音量计算）。")
+            }
+            Section {
+                Picker("耳机交叉馈送", selection: Binding(get: { fx.crossfeed }, set: { v in change { $0.crossfeed = v } })) {
+                    ForEach(0..<4, id: \.self) { Text(Effects.crossfeedNames[$0]).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("耳机交叉馈送")
+            } footer: {
+                Text("把一点左声道混进右耳、右声道混进左耳，戴耳机听老录音不那么「分家」。")
+            }
+            Section("立体声宽度") {
+                Picker("立体声宽度", selection: Binding(get: { fx.width }, set: { v in change { $0.width = v } })) {
+                    ForEach(0..<4, id: \.self) { Text(Effects.widthNames[$0]).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                Picker("音量均衡", selection: Binding(get: { fx.norm }, set: { v in change { $0.norm = v } })) {
+                    ForEach(0..<3, id: \.self) { Text(Effects.normNames[$0]).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if fx.norm > 0 {
+                    HStack {
+                        Text("当前这首")
+                        Spacer()
+                        if let g = player.curGain {
+                            Text(String(format: "%+.1f dB", g)).foregroundStyle(.secondary)
+                        } else {
+                            Text("还没测响度").foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(player.loudInfo).font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("音量均衡")
+            } footer: {
+                Text("按 EBU R128 测每首歌的响度，以全库的中位响度为准：偏响的调小，偏轻的调大（+10 ～ −15 dB）。打开后在后台逐首测，按专辑时同一张专辑用同一个增益。")
+            }
+        }
+    }
+
+    private var eqPage: some View {
         let fx = player.library.fx
         let preset = Effects.matchPreset(fx.gains)
-        NavigationStack {
-            List {
+        return List {
                 Toggle("均衡器", isOn: Binding(get: { fx.eqOn }, set: { v in change { $0.eqOn = v } }))
                 Section("预设") {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -292,30 +364,27 @@ struct EffectsSheet: View {
                     if preset < 0 { Text("自定义").font(.caption).foregroundStyle(.secondary) }
                 }
                 Section("前级") {
-                    bandRow("前级", fx.preamp) { v in change { $0.preamp = v } }
+                    bandRow("前级", fx.preamp) { v in slide { $0.preamp = v } }
                 }
                 Section("频段（dB）") {
                     ForEach(0..<10, id: \.self) { i in
-                        bandRow(Effects.labels[i], fx.gains[i]) { v in change { $0.gains[i] = v } }
+                        bandRow(Effects.labels[i], fx.gains[i]) { v in slide { $0.gains[i] = v } }
                     }
                     Button("全部归零") { change { $0.gains = Array(repeating: 0, count: 10); $0.preamp = 0 } }
                 }
                 Section {
-                    Text("响度补偿、耳机交叉馈送、立体声宽度、音量均衡还在移植中。").font(.footnote).foregroundStyle(.secondary)
+                    Text("预设和电脑版 amble1900 一样；提升过多时会自动降一点音量，不会爆音。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-            }
-            .disabled(false)
-            .navigationTitle("音效")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func bandRow(_ label: String, _ value: Double, _ set: @escaping (Double) -> Void) -> some View {
         HStack {
             Text(label).font(.caption.monospacedDigit()).frame(width: 40, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: { set(($0 * 2).rounded() / 2) }), in: -12...12)
+            // 拖动中只改声音，松手再保存
+            Slider(value: Binding(get: { value }, set: { set(($0 * 2).rounded() / 2) }), in: -12...12,
+                   onEditingChanged: { editing in if !editing { player.library.save() } })
             Text(String(format: "%+.1f", value)).font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
         }
     }
@@ -324,5 +393,11 @@ struct EffectsSheet: View {
         var fx = player.library.fx
         f(&fx)
         player.setEffects(fx)
+    }
+
+    private func slide(_ f: (inout FxSettings) -> Void) {
+        var fx = player.library.fx
+        f(&fx)
+        player.setEffects(fx, save: false)
     }
 }

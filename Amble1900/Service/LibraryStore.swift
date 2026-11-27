@@ -16,6 +16,8 @@ private struct LibraryData: Codable {
     var lyricsSimplified = true
     var showTrans = true
     var fx = FxSettings()
+    var specOn = false
+    var specStyle = 6
 
     init() {}
 
@@ -32,6 +34,8 @@ private struct LibraryData: Codable {
         lyricsSimplified = try c.decodeIfPresent(Bool.self, forKey: .lyricsSimplified) ?? true
         showTrans = try c.decodeIfPresent(Bool.self, forKey: .showTrans) ?? true
         fx = try c.decodeIfPresent(FxSettings.self, forKey: .fx) ?? FxSettings()
+        specOn = try c.decodeIfPresent(Bool.self, forKey: .specOn) ?? false
+        specStyle = try c.decodeIfPresent(Int.self, forKey: .specStyle) ?? 6
     }
 }
 
@@ -78,6 +82,8 @@ final class LibraryStore {
     var lyricsSimplified = true
     var showTrans = true
     var fx = FxSettings()
+    var specOn = false   // 播放页那一行显示频谱（否则显示歌词）
+    var specStyle = 6    // 默认「光带·冰蓝」（电脑版的设置）
 
     @ObservationIgnored let dirs = LibraryDirs.shared
     @ObservationIgnored private var index: [String: Int] = [:]
@@ -103,6 +109,8 @@ final class LibraryStore {
         lyricsSimplified = d.lyricsSimplified
         showTrans = d.showTrans
         fx = d.fx
+        specOn = d.specOn
+        specStyle = max(0, min(6, d.specStyle))
     }
 
     func save() {
@@ -118,6 +126,8 @@ final class LibraryStore {
         d.lyricsSimplified = lyricsSimplified
         d.showTrans = showTrans
         d.fx = fx
+        d.specOn = specOn
+        d.specStyle = specStyle
         if let data = try? JSONEncoder().encode(d) {
             try? data.write(to: file, options: .atomic)
         }

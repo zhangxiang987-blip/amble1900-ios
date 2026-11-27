@@ -24,22 +24,37 @@ final class PlayerService {
     @ObservationIgnored private var lyricsRunning = false
     @ObservationIgnored private var transJobs = Set<String>()
     @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var volumeObs: NSKeyValueObservation?
+    @ObservationIgnored private var volDb: Double = 0      // 系统音量比满音量低多少 dB（响度补偿用）
+    @ObservationIgnored private var median: Double = .nan  // 全库中位响度，NaN = 要重算
+    @ObservationIgnored private var loudRunning = false
+
+    /// 音量均衡给当前这首加的增益（dB）；nil = 这首还没测响度
+    private(set) var curGain: Double?
+    /// 「已测响度 x / y 首」
+    private(set) var loudInfo = ""
 
     init() {
         engine.onEnded = { [weak self] in self?.onEnded() }
-        engine.apply(library.fx)
         setupSession()
         setupRemoteCommands()
-        // 恢复上次的队列（不自动播放）
-        if library.queue.isEmpty && !library.songs.isEmpty {
-            library.queue = library.songs.map(\.id)
-            library.queuePos = 0
-        }
-        if !library.queue.isEmpty {
-            load(min(max(0, library.queuePos), library.queue.count - 1), autoPlay: false)
-        }
+        watchVolume()
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
-        startBackgroundJobs()
+        publishLoudness()
+        Task { @MainActor in
+            await self.engine.setup()
+            self.pushFx()
+            // 恢复上次的队列（不自动播放）
+            if self.library.queue.isEmpty && !self.library.songs.isEmpty {
+                self.library.queue = self.library.songs.map(\.id)
+                self.library.queuePos = 0
+            }
+            if !self.library.queue.isEmpty {
+                self.load(min(max(0, self.library.queuePos), self.library.queue.count - 1), autoPlay: false)
+            }
+            self.startBackgroundJobs()
+            self.loudnessJob()
+        }
     }
 
     // MARK: 时间
@@ -133,6 +148,7 @@ final class PlayerService {
             return
         }
         duration = engine.durationMs > 0 ? engine.durationMs : song.duration
+        applyGain()
         if startMs > 0 { engine.seek(startMs) }
         position = startMs
         reloadLyrics()
@@ -223,10 +239,130 @@ final class PlayerService {
 
     // MARK: 音效
 
-    func setEffects(_ fx: FxSettings) {
+    /// save = false：拖滑块过程中只改声音，松手再保存
+    func setEffects(_ fx: FxSettings, save: Bool = true) {
         library.fx = fx
-        engine.apply(fx)
+        applyGain() // 含 pushFx
+        if save { library.save() }
+        if fx.norm > 0 { loudnessJob() }
+        publishLoudness()
+    }
+
+    private func pushFx() {
+        engine.apply(library.fx, volDb: volDb, gainDb: curGain ?? 0)
+    }
+
+    /// 跟踪系统音量（响度补偿按音量大小补低音和高音）
+    private func watchVolume() {
+        let s = AVAudioSession.sharedInstance()
+        let update: (Float) -> Void = { [weak self] v in
+            guard let self else { return }
+            // iOS 音量滑块大致是按振幅平方变化：一半音量约 -12 dB
+            self.volDb = v <= 0.001 ? -60 : max(-60, min(0, 40 * log10(Double(v))))
+            self.pushFx()
+        }
+        update(s.outputVolume)
+        volumeObs = s.observe(\.outputVolume, options: [.new]) { _, change in
+            if let v = change.newValue {
+                DispatchQueue.main.async { update(v) }
+            }
+        }
+    }
+
+    // MARK: 频谱
+
+    func setSpectrum(on: Bool, style: Int? = nil) {
+        library.specOn = on
+        if let style { library.specStyle = max(0, min(6, style)) }
         library.save()
+    }
+
+    func spectrum(_ bands: inout [Float]) -> Float? { engine.spectrum(&bands) }
+    func wave(_ dst: inout [Float]) -> Bool { engine.wave(&dst) }
+
+    // MARK: 音量均衡
+    // 和电脑版一样：以全库的中位响度为基准，普通的歌音量不变，偏响的调小，偏轻的调大（+10 ~ -15 dB）
+
+    private func validLufs(_ v: Double) -> Bool { v > -70 }
+
+    private func medianLufs() -> Double {
+        if median.isNaN {
+            let v = library.songs.map(\.lufs).filter(validLufs).sorted()
+            median = v.count >= 5 ? v[v.count / 2] : -9 // 还没测几首时先按常见流行歌的响度
+        }
+        return median
+    }
+
+    /// 这首要加的增益（dB）；没测过响度返回 nil
+    private func gainFor(_ song: Song?) -> Double? {
+        let mode = library.fx.norm
+        guard mode > 0, let song else { return 0 }
+        var l = song.lufs
+        if mode == 2 && !song.album.isEmpty {
+            // 按专辑：同专辑名、同歌手的歌按能量平均
+            var sum = 0.0
+            var n = 0
+            for x in library.songs where x.album == song.album && x.artist == song.artist && validLufs(x.lufs) {
+                sum += pow(10, x.lufs / 10)
+                n += 1
+            }
+            if n > 0 { l = 10 * log10(sum / Double(n)) }
+        }
+        guard validLufs(l) else { return nil }
+        return max(-15, min(10, medianLufs() - l))
+    }
+
+    private func applyGain() {
+        curGain = gainFor(current)
+        pushFx()
+    }
+
+    private func publishLoudness() {
+        let n = library.songs.count
+        let done = library.songs.filter { $0.lufs != NO_LUFS }.count
+        loudInfo = loudRunning ? "正在后台测响度：\(done) / \(n) 首" : "已测响度 \(done) / \(n) 首"
+    }
+
+    /// 下一首要测的：当前这首 → 队列 → 全库
+    private func nextToMeasure() -> Song? {
+        func need(_ s: Song?) -> Bool { s != nil && s!.lufs == NO_LUFS }
+        if need(current) { return current }
+        let q = library.queue
+        if !q.isEmpty {
+            let pos = max(0, library.queuePos)
+            for k in 1...q.count {
+                let s = library.byId(q[(pos + k) % q.count])
+                if need(s) { return s }
+            }
+        }
+        return library.songs.first { $0.lufs == NO_LUFS }
+    }
+
+    /// 后台一首一首测响度（只在打开音量均衡时跑）
+    private func loudnessJob() {
+        guard !loudRunning, library.fx.norm > 0 else { return }
+        loudRunning = true
+        publishLoudness()
+        Task { @MainActor in
+            var since = 0
+            while self.library.fx.norm > 0, let s = self.nextToMeasure() {
+                let url = self.library.audioURL(s)
+                let v = await Task.detached(priority: .utility) { LoudnessMeter.measure(url) }.value
+                since += 1
+                self.library.update(s.id) { $0.lufs = v ?? LUFS_FAILED }
+                self.median = .nan
+                // 正在放的这首刚测完、还在开头几秒：直接用上；否则等下一首
+                if let cur = self.current, cur.id == s.id || self.library.fx.norm == 2 {
+                    self.current = self.library.byId(cur.id)
+                    if self.engine.positionMs < 6000 { self.applyGain() }
+                }
+                if since % 20 == 0 { self.library.save() }
+                if since % 5 == 0 { self.publishLoudness() }
+            }
+            self.library.save()
+            self.loudRunning = false
+            self.publishLoudness()
+        }
     }
 
     // MARK: 资料库操作
@@ -277,6 +413,9 @@ final class PlayerService {
             reloadLyrics()
         }
         startBackgroundJobs()
+        median = .nan
+        loudnessJob()
+        publishLoudness()
         return r
     }
 

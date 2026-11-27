@@ -1,38 +1,55 @@
 import AVFoundation
 import Foundation
 
-/// 播放内核（对应鸿蒙版 service/Engine.ets 的 FxEngine）：
-/// AVAudioFile → AVAudioPlayerNode → AVAudioUnitEQ（10 段 + 前级）→ 混音器 → 输出。
-/// iOS 上系统自带 EQ 节点，所以只要一个内核，不用像鸿蒙版那样在两个内核之间切换。
+/// 播放内核（对应鸿蒙版 service/Engine.ets 的 FxEngine + cpp/fxplayer.cpp）：
+/// AVAudioFile → AVAudioPlayerNode → 混音器（统一转成输出采样率的立体声）→ FxAudioUnit（C++ Dsp）→ 输出。
+/// 音效全关时 Dsp 也只是原样通过（加 2 ms 预读限幅），所以不用像鸿蒙版那样在两个内核之间切换。
 final class AudioEngine {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
-    private let eq = AVAudioUnitEQ(numberOfBands: 10)
+    private var fxNode: AVAudioUnit?
+    private var fxUnit: FxAudioUnit?
     private var file: AVAudioFile?
     private var format: AVAudioFormat?
     private var startFrame: AVAudioFramePosition = 0 // 本次排期从第几帧开始
     private var pausedFrame: AVAudioFramePosition = 0
     private var gen = 0                              // 每次重新排期加 1，旧排期的「播完」回调作废
     private(set) var isPlaying = false
+    private(set) var ready = false
 
     /// 一首播完（在主线程回调）
     var onEnded: (() -> Void)?
 
     init() {
         engine.attach(player)
-        engine.attach(eq)
-        for (i, b) in eq.bands.enumerated() {
-            b.filterType = .parametric
-            b.frequency = Effects.freqs[i]
-            b.bandwidth = 1.0
-            b.gain = 0
-            b.bypass = false
-        }
-        // 第一段、最后一段用搁架滤波，更接近电脑版的效果
-        eq.bands[0].filterType = .lowShelf
-        eq.bands[9].filterType = .highShelf
         NotificationCenter.default.addObserver(self, selector: #selector(configChanged),
                                                name: .AVAudioEngineConfigurationChange, object: engine)
+    }
+
+    /// 创建音效节点并连好输出（启动时调一次）
+    func setup() async {
+        FxAudioUnit.register()
+        if let unit = try? await AVAudioUnit.instantiate(with: FxAudioUnit.desc, options: [.loadInProcess]) {
+            fxNode = unit
+            fxUnit = unit.auAudioUnit as? FxAudioUnit
+            engine.attach(unit)
+        }
+        connectOutput()
+        ready = true
+    }
+
+    /// 混音器 → 音效 → 输出，用输出设备的采样率
+    private func connectOutput() {
+        let hw = engine.outputNode.outputFormat(forBus: 0)
+        let rate = hw.sampleRate > 0 ? hw.sampleRate : 44100
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { return }
+        if let fx = fxNode {
+            engine.disconnectNodeOutput(engine.mainMixerNode)
+            engine.connect(engine.mainMixerNode, to: fx, format: fmt)
+            engine.connect(fx, to: engine.outputNode, format: fmt)
+        } else {
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: fmt)
+        }
     }
 
     var sampleRate: Double { file?.processingFormat.sampleRate ?? 44100 }
@@ -58,12 +75,12 @@ final class AudioEngine {
         let f = try AVAudioFile(forReading: url)
         let fmt = f.processingFormat
         if format == nil || format! != fmt {
+            let wasRunning = engine.isRunning
             engine.stop()
             engine.disconnectNodeOutput(player)
-            engine.disconnectNodeOutput(eq)
-            engine.connect(player, to: eq, format: fmt)
-            engine.connect(eq, to: engine.mainMixerNode, format: fmt)
+            engine.connect(player, to: engine.mainMixerNode, format: fmt)
             format = fmt
+            if wasRunning { try? engine.start() }
         }
         file = f
         schedule(from: 0)
@@ -93,7 +110,7 @@ final class AudioEngine {
 
     @discardableResult
     func play() -> Bool {
-        guard file != nil else { return false }
+        guard file != nil, ready else { return false }
         if !engine.isRunning {
             do {
                 try engine.start()
@@ -134,12 +151,37 @@ final class AudioEngine {
         if was { play() }
     }
 
-    func apply(_ fx: FxSettings) {
-        eq.bypass = !fx.eqOn
-        eq.globalGain = fx.eqOn ? Float(fx.preamp) : 0
-        for (i, b) in eq.bands.enumerated() {
-            b.gain = Float(i < fx.gains.count ? fx.gains[i] : 0)
-        }
+    /// 音效参数。volDb = 系统音量比满音量低多少 dB（响度补偿用），gainDb = 音量均衡给这首的增益
+    func apply(_ fx: FxSettings, volDb: Double, gainDb: Double) {
+        guard let h = fxUnit?.handle else { return }
+        let gains = (0..<10).map { $0 < fx.gains.count ? fx.gains[$0] : 0 }
+        amb_fx_set_params(h, fx.eqOn, gains, fx.preamp, fx.loudness, Int32(fx.crossfeed), Int32(fx.width), volDb, gainDb)
+    }
+
+    // MARK: 频谱
+
+    /// 输出延迟（帧）：取样环里刚写的声音要过这么久才从耳机里出来
+    private var delayFrames: Int32 {
+        let s = AVAudioSession.sharedInstance()
+        let rate = fxUnit?.sampleRate ?? 44100
+        return Int32((s.outputLatency + s.ioBufferDuration) * rate)
+    }
+
+    /// 频谱：n 段（dB），返回整体音量 dB；没在播返回 nil
+    func spectrum(_ bands: inout [Float]) -> Float? {
+        guard isPlaying, let h = fxUnit?.handle, !bands.isEmpty else { return nil }
+        var rms: Float = 0
+        let n = Int32(bands.count)
+        let d = delayFrames
+        let ok = bands.withUnsafeMutableBufferPointer { amb_fx_spectrum(h, $0.baseAddress, n, &rms, d) }
+        return ok ? rms : nil
+    }
+
+    func wave(_ dst: inout [Float]) -> Bool {
+        guard isPlaying, let h = fxUnit?.handle, !dst.isEmpty else { return false }
+        let n = Int32(dst.count)
+        let d = delayFrames
+        return dst.withUnsafeMutableBufferPointer { amb_fx_wave(h, $0.baseAddress, n, d) }
     }
 
     /// 换耳机、蓝牙连上断开时系统会停掉引擎：记住位置，重新连起来接着播
@@ -149,11 +191,37 @@ final class AudioEngine {
             let pos = self.positionMs
             self.isPlaying = false
             if let fmt = self.format {
-                self.engine.connect(self.player, to: self.eq, format: fmt)
-                self.engine.connect(self.eq, to: self.engine.mainMixerNode, format: fmt)
+                self.engine.connect(self.player, to: self.engine.mainMixerNode, format: fmt)
             }
+            self.connectOutput()
             self.schedule(from: AVAudioFramePosition(pos / 1000 * self.sampleRate))
             if was { self.play() }
         }
+    }
+}
+
+/// 后台测一首歌的整体响度（LUFS），音量均衡用（对应鸿蒙版 cpp/loudness.cpp）
+enum LoudnessMeter {
+    static func measure(_ url: URL) -> Double? {
+        guard let f = try? AVAudioFile(forReading: url) else { return nil }
+        let fmt = f.processingFormat
+        guard fmt.commonFormat == .pcmFormatFloat32,
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 65536) else { return nil }
+        let m = amb_lm_create(Int32(fmt.sampleRate))
+        defer { amb_lm_destroy(m) }
+        while f.framePosition < f.length {
+            do {
+                try f.read(into: buf)
+            } catch {
+                break
+            }
+            let n = Int32(buf.frameLength)
+            if n == 0 { break }
+            guard let ch = buf.floatChannelData else { break }
+            let l = ch[0]
+            let r = fmt.channelCount > 1 ? ch[1] : ch[0]
+            amb_lm_push(m, l, r, n)
+        }
+        return amb_lm_lufs(m)
     }
 }

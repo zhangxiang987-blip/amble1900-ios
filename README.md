@@ -49,7 +49,9 @@
 | `Common/Theme.swift` | `common/Theme.ets` | 颜色、封面缩略图、主色 |
 | `Service/LibraryStore.swift` | `service/LibraryStore.ets` | 资料库存储（library.json）、导入 |
 | `Service/PlayerService.swift` | `service/PlayerService.ets` | 队列、播放模式、锁屏控制、歌词、后台补歌词 |
-| `Service/Engine.swift` | `service/Engine.ets` + `cpp/fxplayer.cpp` | AVAudioEngine 播放内核 + EQ |
+| `Service/Engine.swift`、`FxAudioUnit.swift` | `service/Engine.ets` + `cpp/fxplayer.cpp` | AVAudioEngine 播放内核 + 音效节点 |
+| `Native/dsp.h`、`FxBridge.cpp` | `cpp/dsp.h`、`cpp/loudness.cpp`、`cpp/fxplayer.cpp` | C++ 音效链、响度测量、频谱 FFT |
+| `Components/SpectrumView.swift` | `components/SpectrumView.ets` | 频谱 7 种样式 |
 | `Service/Effects.swift` | `service/Effects.ets` | 均衡器预设 |
 | `Service/Lyrics.swift` | `service/Lyrics.ets` | LRC 解析、逐字卡拉 OK、双语配对 |
 | `Service/OnlineLyrics.swift` | `service/OnlineLyrics.ets` | lrclib + 网易云 |
@@ -75,10 +77,10 @@
 | 歌词繁转简 | ✅ | ✅ 第一版 |
 | 联网找歌词：后台自动配 + 手动搜索（lrclib + 网易云） | ✅ | ✅ 第一版 |
 | 双语歌词（网易云翻译） | ✅ | ✅ 第一版 |
-| 均衡器 10 段 + 11 预设 + 前级 | ✅ | ✅ 第一版（用系统 AVAudioUnitEQ，音色和电脑版会略有不同） |
-| 响度补偿、耳机交叉馈送、立体声宽度、预读限幅 | ✅ C++ | ⏳ 第二批：把 `cpp/dsp.h` 移成 AVAudioEngine 的自定义处理节点（AVAudioSourceNode / AUAudioUnit） |
-| 音量均衡（EBU R128，按曲目 / 按专辑） | ✅ C++ | ⏳ 第二批：`cpp/loudness.cpp` 可以直接用 C++ 编进 iOS，增益接到混音器 |
-| 频谱（7 种样式） | ✅ | ⏳ 第二批：在混音器上装 tap，用 Accelerate vDSP 做 FFT，SwiftUI Canvas 画 |
+| 均衡器 10 段 + 11 预设 + 前级、自动余量 | ✅ | ✅ 第二批（改用和鸿蒙版同一份 C++ `dsp.h`，音色和电脑版一致） |
+| 响度补偿（按系统音量）、耳机交叉馈送、立体声宽度、预读限幅 | ✅ C++ | ✅ 第二批：`Native/dsp.h` 通过自定义 AUv3 节点（`Service/FxAudioUnit.swift`）接在混音器和输出之间 |
+| 音量均衡（EBU R128，按曲目 / 按专辑） | ✅ C++ | ✅ 第二批：`Native/FxBridge.cpp` 的 Meter，后台用 AVAudioFile 逐首测 |
+| 频谱（7 种样式） | ✅ | ✅ 第二批：FFT 同鸿蒙版（C++），`Components/SpectrumView.swift` 用 SwiftUI Canvas 画；播放页艺人行下面点一下切换歌词 / 频谱，「…」→「频谱样式」 |
 | 联网补专辑封面（iTunes）、歌手照片（QQ 音乐 / 网易云） | ✅ | ⏳ 第三批：移植 `OnlineArt.ets` |
 | 手动更换封面 / 歌手照片（相册、联网候选） | ✅ | ⏳ 第三批（PhotosPicker） |
 | 皮肤（跟随系统 / 黑胶 / 银白）、唱机画布 | ✅ | ⏳ 第三批：现在播放页是深色模糊封面背景，其他页面跟随系统深浅色 |
