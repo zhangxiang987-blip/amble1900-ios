@@ -240,6 +240,8 @@ enum SafeReader {
                 let n = Int32(buf.frameLength)
                 if n == 0 { return }
                 chunk(UnsafePointer(ch[0]), UnsafePointer(fmt.channelCount > 1 ? ch[1] : ch[0]), n)
+                // 读到的比要的少 = 到结尾了；再读一次系统会报错而不是返回 0 帧
+                if buf.frameLength < buf.frameCapacity { return }
             }
         }
         return ex ?? why
