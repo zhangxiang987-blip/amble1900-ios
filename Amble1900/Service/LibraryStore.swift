@@ -708,8 +708,10 @@ enum Importer {
             }
             return nil
         }
+        var frames: AVAudioFramePosition = 0
+        _ = amb_try { frames = af.length } // 坏文件读 length 会抛 Objective-C 异常
         let durMs = af.processingFormat.sampleRate > 0
-            ? Double(af.length) / af.processingFormat.sampleRate * 1000 : 0
+            ? Double(frames) / af.processingFormat.sampleRate * 1000 : 0
 
         // 默认用文件名；"歌手 - 歌名.mp3" 这种命名能拆出歌手，开头的曲目编号去掉
         let guess = guessFromFileName(src.lastPathComponent)

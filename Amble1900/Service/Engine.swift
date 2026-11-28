@@ -10,6 +10,8 @@ final class AudioEngine {
     private var fxNode: AVAudioUnit?
     private var fxUnit: FxAudioUnit?
     private var file: AVAudioFile?
+    /// 文件总帧数：载入时读一次存起来（坏文件上反复读 length 会抛 Objective-C 异常闪退）
+    private var fileLength: AVAudioFramePosition = 0
     private var format: AVAudioFormat?
     private var startFrame: AVAudioFramePosition = 0 // 本次排期从第几帧开始
     private var pausedFrame: AVAudioFramePosition = 0
@@ -56,7 +58,7 @@ final class AudioEngine {
 
     var durationMs: Double {
         guard let f = file, f.processingFormat.sampleRate > 0 else { return 0 }
-        return Double(f.length) / f.processingFormat.sampleRate * 1000
+        return Double(fileLength) / f.processingFormat.sampleRate * 1000
     }
 
     /// 当前播放位置（毫秒）
@@ -66,13 +68,17 @@ final class AudioEngine {
         if isPlaying, let nt = player.lastRenderTime, let pt = player.playerTime(forNodeTime: nt) {
             frame = startFrame + pt.sampleTime
         }
-        frame = max(0, min(frame, f.length))
+        frame = max(0, min(frame, fileLength))
         return Double(frame) / f.processingFormat.sampleRate * 1000
     }
 
     func load(_ url: URL) throws {
         stop()
         let f = try AVAudioFile(forReading: url)
+        var len: AVAudioFramePosition = 0
+        if let ex = amb_try({ len = f.length }) {
+            throw NSError(domain: "Amble1900", code: 1, userInfo: [NSLocalizedDescriptionKey: ex])
+        }
         let fmt = f.processingFormat
         if format == nil || format! != fmt {
             let wasRunning = engine.isRunning
@@ -83,6 +89,7 @@ final class AudioEngine {
             if wasRunning { try? engine.start() }
         }
         file = f
+        fileLength = len
         schedule(from: 0)
         engine.prepare()
     }
@@ -92,17 +99,18 @@ final class AudioEngine {
         gen += 1
         let g = gen
         player.stop()
-        let start = max(0, min(frame, f.length))
+        let start = max(0, min(frame, fileLength))
         startFrame = start
         pausedFrame = start
-        let count = AVAudioFrameCount(max(0, f.length - start))
+        let total = fileLength
+        let count = AVAudioFrameCount(max(0, total - start))
         if count == 0 { return }
         player.scheduleSegment(f, startingFrame: start, frameCount: count, at: nil,
                                completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.gen == g else { return }
                 self.isPlaying = false
-                self.pausedFrame = f.length
+                self.pausedFrame = total
                 self.onEnded?()
             }
         }
@@ -200,28 +208,54 @@ final class AudioEngine {
     }
 }
 
+/// 安全地从头到尾读一个音频文件，每块回调一次（左右声道，帧数）。
+/// 坏文件会让 AVAudioFile 抛 Objective-C 异常（Swift 抓不到、直接闪退），这里用 amb_try 接住。
+/// 返回 nil = 正常读完；否则是出错说明（已经读到的部分照样回调过了）
+enum SafeReader {
+    @discardableResult
+    static func read(_ url: URL, onOpen: (Double) -> Void,
+                     _ chunk: (UnsafePointer<Float>, UnsafePointer<Float>, Int32) -> Void) -> String? {
+        var why: String?
+        let ex = amb_try {
+            guard let f = try? AVAudioFile(forReading: url) else {
+                why = "打不开"
+                return
+            }
+            let fmt = f.processingFormat
+            guard fmt.commonFormat == .pcmFormatFloat32,
+                  let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 65536),
+                  let ch = buf.floatChannelData else {
+                why = "格式不对"
+                return
+            }
+            onOpen(fmt.sampleRate)
+            // 不看 framePosition / length（坏文件上读这两个也会抛异常），读到 0 帧就算结束
+            while true {
+                do {
+                    try f.read(into: buf)
+                } catch {
+                    why = "读取出错：\(error.localizedDescription)"
+                    return
+                }
+                let n = Int32(buf.frameLength)
+                if n == 0 { return }
+                chunk(UnsafePointer(ch[0]), UnsafePointer(fmt.channelCount > 1 ? ch[1] : ch[0]), n)
+            }
+        }
+        return ex ?? why
+    }
+}
+
 /// 后台测一首歌的整体响度（LUFS），音量均衡用（对应鸿蒙版 cpp/loudness.cpp）
 enum LoudnessMeter {
     static func measure(_ url: URL) -> Double? {
-        guard let f = try? AVAudioFile(forReading: url) else { return nil }
-        let fmt = f.processingFormat
-        guard fmt.commonFormat == .pcmFormatFloat32,
-              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 65536) else { return nil }
-        let m = amb_lm_create(Int32(fmt.sampleRate))
-        defer { amb_lm_destroy(m) }
-        while f.framePosition < f.length {
-            do {
-                try f.read(into: buf)
-            } catch {
-                break
-            }
-            let n = Int32(buf.frameLength)
-            if n == 0 { break }
-            guard let ch = buf.floatChannelData else { break }
-            let l = ch[0]
-            let r = fmt.channelCount > 1 ? ch[1] : ch[0]
-            amb_lm_push(m, l, r, n)
+        var meter: UnsafeMutableRawPointer?
+        defer { if let x = meter { amb_lm_destroy(x) } }
+        let err = SafeReader.read(url, onOpen: { rate in meter = amb_lm_create(Int32(rate)) }) { l, r, n in
+            amb_lm_push(meter, l, r, n)
         }
-        return amb_lm_lufs(m)
+        if let err { AudioConvert.log("测响度出错（\(err)）\(url.lastPathComponent)") }
+        guard let x = meter, err == nil || err?.hasPrefix("读取出错") == true else { return nil }
+        return amb_lm_lufs(x)
     }
 }

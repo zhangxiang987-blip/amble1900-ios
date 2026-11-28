@@ -28,25 +28,14 @@ enum VocalAlign {
     // MARK: 提取人声能量（后台线程调用）
 
     static func analyze(_ url: URL) -> Features? {
-        guard let f = try? AVAudioFile(forReading: url) else { return nil }
-        let fmt = f.processingFormat
-        guard fmt.commonFormat == .pcmFormatFloat32,
-              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 65536) else { return nil }
-        let h = amb_vocal_create(Int32(fmt.sampleRate))
-        defer { amb_vocal_destroy(h) }
-        var failed = false
-        while f.framePosition < f.length {
-            do {
-                try f.read(into: buf)
-            } catch {
-                failed = true
-                break
-            }
-            let n = Int32(buf.frameLength)
-            if n == 0 { break }
-            guard let ch = buf.floatChannelData else { break }
-            amb_vocal_push(h, ch[0], fmt.channelCount > 1 ? ch[1] : ch[0], n)
+        var an: UnsafeMutableRawPointer?
+        defer { if let x = an { amb_vocal_destroy(x) } }
+        let err = SafeReader.read(url, onOpen: { rate in an = amb_vocal_create(Int32(rate)) }) { l, r, n in
+            amb_vocal_push(an, l, r, n)
         }
+        if let err { AudioConvert.log("识别歌声出错（\(err)）\(url.lastPathComponent)") }
+        guard let h = an else { return nil }
+        let failed = err != nil
         let count = Int(amb_vocal_count(h))
         // 中途解码出错时，已经算出足够多（10 秒以上）也照样用
         if count == 0 || (failed && count <= 1000) { return nil }

@@ -49,6 +49,16 @@ final class PlayerService {
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         publishLoudness()
         Task { @MainActor in
+            // 上次测响度 / 识别歌声时闪退了：那首歌的文件有问题，以后跳过，免得一打开就再闪退
+            if let id = CrashGuard.leftover(CrashGuard.loudKey) {
+                self.library.update(id) { $0.lufs = LUFS_FAILED }
+                self.library.save()
+                AudioConvert.log("上次测响度时闪退，以后跳过：\(self.library.byId(id)?.title ?? id)")
+            }
+            if let lrc = CrashGuard.leftover(CrashGuard.vocalKey) {
+                CrashGuard.addBadVocal(lrc)
+                AudioConvert.log("上次识别歌声时闪退，以后跳过：\(lrc)")
+            }
             await self.engine.setup()
             self.pushFx()
             // 恢复上次的队列（不自动播放）
@@ -375,7 +385,9 @@ final class PlayerService {
             var since = 0
             while self.library.fx.norm > 0, let s = self.nextToMeasure() {
                 let url = self.library.audioURL(s)
+                CrashGuard.begin(CrashGuard.loudKey, s.id)
                 let v = await Task.detached(priority: .utility) { LoudnessMeter.measure(url) }.value
+                CrashGuard.end(CrashGuard.loudKey)
                 since += 1
                 self.library.update(s.id) { $0.lufs = v ?? LUFS_FAILED }
                 self.median = .nan
@@ -531,7 +543,7 @@ final class PlayerService {
     private func autoAlign(_ song: Song) {
         let lrc = song.lrc
         guard !lrc.isEmpty, !vocalJobs.contains(lrc), !vocalFailed.contains(lrc),
-              !library.autoLyricsValid(lrc) else { return }
+              !CrashGuard.badVocal(lrc), !library.autoLyricsValid(lrc) else { return }
         let lines = Lyrics.load(library.lyricsURL(song))
         guard lines.count >= 3, lines[0].time >= 0, !lines.contains(where: { !($0.words ?? []).isEmpty }) else { return }
         vocalJobs.insert(lrc)
@@ -539,11 +551,13 @@ final class PlayerService {
         let url = library.audioURL(song)
         let stamp = lrcDate(song)
         Task { @MainActor in
+            CrashGuard.begin(CrashGuard.vocalKey, lrc)
             let result = await Task.detached(priority: .utility) { () -> String? in
                 guard let feat = VocalAlign.analyze(url) else { return nil }
                 let r = VocalAlign.align(lines, feat)
                 return r.stats.lines > 0 ? r.lrc : nil
             }.value
+            CrashGuard.end(CrashGuard.vocalKey)
             self.vocalJobs.remove(lrc)
             if self.vocalBusy == song.id { self.vocalBusy = "" }
             guard let text = result else {
@@ -788,5 +802,39 @@ final class PlayerService {
         }
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
+    }
+}
+
+/// 防止「一打开就闪退」：后台分析一首歌前记下是哪首，分析完清掉。
+/// 如果 App 在分析途中闪退，下次启动时还能看到这条记录，就把那首歌标成跳过
+enum CrashGuard {
+    static let loudKey = "crashGuard.loudness"
+    static let vocalKey = "crashGuard.vocal"
+    private static let badVocalKey = "crashGuard.badVocal"
+
+    static func begin(_ key: String, _ value: String) {
+        UserDefaults.standard.set(value, forKey: key)
+        UserDefaults.standard.synchronize() // 马上写盘：闪退时来不及
+    }
+
+    static func end(_ key: String) {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    /// 上次没清掉的记录（读完就清）
+    static func leftover(_ key: String) -> String? {
+        guard let v = UserDefaults.standard.string(forKey: key) else { return nil }
+        end(key)
+        return v
+    }
+
+    static func badVocal(_ lrc: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: badVocalKey) ?? []).contains(lrc)
+    }
+
+    static func addBadVocal(_ lrc: String) {
+        var a = UserDefaults.standard.stringArray(forKey: badVocalKey) ?? []
+        if !a.contains(lrc) { a.append(lrc) }
+        UserDefaults.standard.set(a, forKey: badVocalKey)
     }
 }
