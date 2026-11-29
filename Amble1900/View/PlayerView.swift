@@ -10,6 +10,7 @@ struct PlayerView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @State private var page = 0
+    @State private var infoH: CGFloat = 90 // 竖屏歌名 / 歌词那一块的高度
     @State private var dragging = false
     @State private var dragValue: Double = 0
     // 横屏：进度和播放按钮属于第 1 页，跟着第 1 页一起滑走 / 滑回（同鸿蒙版 p0 / barH / rightW）
@@ -82,11 +83,18 @@ struct PlayerView: View {
         return VStack(spacing: 0) {
             header(dots: 3)
             TabView(selection: $page) {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 8)
-                    TurntableView(B: B, light: light)
-                    Spacer(minLength: 8)
-                    nowInfo.padding(.horizontal, 28)
+                // 唱机按这一页实际剩下的高度缩小：屏幕「放大显示」等高度不够时，
+                // 歌名那一行不能被挤出页面（挤出去的部分看得见但点不到，红心就没反应）
+                GeometryReader { g in
+                    let fit = max(120, floor(min(B, g.size.height - infoH - 24)))
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 8)
+                        TurntableView(B: fit, light: light)
+                        Spacer(minLength: 8)
+                        nowInfo.padding(.horizontal, 28)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { infoH = $0 }
+                    }
+                    .frame(width: g.size.width, height: g.size.height)
                 }
                 .tag(0)
                 LyricsView(active: page == 1).tag(1)
@@ -246,7 +254,10 @@ struct PlayerView: View {
                         Image(systemName: player.library.isLiked(s.id) ? "heart.fill" : "heart")
                             .font(.title2)
                             .foregroundStyle(player.library.isLiked(s.id) ? Theme.accent : Skin.fg(light))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .padding(-8) // 点击区域放大到 44，但不把这一行撑高
                 }
             }
             HStack(spacing: 6) {
