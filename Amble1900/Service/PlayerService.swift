@@ -179,6 +179,8 @@ final class PlayerService {
         }
         duration = engine.durationMs > 0 ? engine.durationMs : song.duration
         applyGain()
+        // 上一首的滤波器 / 限幅器状态和增益一概不带过来：新歌第一块就用它自己的音量均衡增益
+        engine.freshFx()
         if startMs > 0 { engine.seek(startMs) }
         position = startMs
         reloadLyrics()
@@ -186,6 +188,7 @@ final class PlayerService {
             activateSession()
             isPlaying = engine.play()
             library.pushRecentPlay(song.id)
+            if isPlaying { watchPeaks(song) }
         } else {
             isPlaying = false
         }
@@ -315,6 +318,22 @@ final class PlayerService {
         library.save()
     }
 
+    /// 打开播放页。「已打开」状态卡在 true（上次没关干净）时点了没反应：先复位，80 ms 后再打开
+    func openPlayer() {
+        if showPlayer {
+            PlayerService.diag("打开播放页：状态卡在已打开，复位后重开")
+            showPlayer = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.showPlayer = true }
+        } else {
+            showPlayer = true
+        }
+    }
+
+    func setLyricStyle(_ v: Int) {
+        library.lyricStyle = max(0, min(1, v))
+        library.save()
+    }
+
     func spectrum(_ bands: inout [Float]) -> Float? { engine.spectrum(&bands) }
     func wave(_ dst: inout [Float]) -> Bool { engine.wave(&dst) }
 
@@ -348,6 +367,33 @@ final class PlayerService {
         }
         guard validLufs(l) else { return nil }
         return max(-15, min(10, medianLufs() - l))
+    }
+
+    // MARK: 诊断日志（Documents/amble1900 诊断日志.txt）
+
+    static func diag(_ line: String) {
+        AudioConvert.log(line, file: "amble1900 诊断日志.txt")
+    }
+
+    @ObservationIgnored private var peakTask: Task<Void, Never>?
+
+    /// 每首开头 4 秒，每 0.25 秒记一次峰值：原始 / 音效后 / 削波数（查切歌瞬间的刺耳声）
+    private func watchPeaks(_ song: Song) {
+        peakTask?.cancel()
+        _ = engine.diag() // 清掉上一首留下的峰值
+        let fx = library.fx
+        PlayerService.diag(String(format: "开始播放 %@ - %@ 增益 %.1f dB 系统音量 %.1f dB EQ %@ 响度补偿 %@ 交叉馈送 %d 声场 %d",
+                                  song.artist, song.title, curGain ?? 0, volDb,
+                                  fx.eqOn ? "开" : "关", fx.loudness ? "开" : "关", fx.crossfeed, fx.width))
+        peakTask = Task { @MainActor [weak self] in
+            for i in 1...16 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, !Task.isCancelled, self.current?.id == song.id else { return }
+                guard let d = self.engine.diag() else { return }
+                PlayerService.diag(String(format: "  %.2fs 峰值 原始 %.1f dB / 音效后 %.1f dB / 削波 %d",
+                                          Double(i) * 0.25, d.inDb, d.outDb, d.clips))
+            }
+        }
     }
 
     private func applyGain() {

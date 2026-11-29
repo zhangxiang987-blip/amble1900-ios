@@ -48,7 +48,7 @@ struct MiniBar: View {
             .padding(.horizontal, 8)
             .padding(.bottom, 4)
             .contentShape(Rectangle())
-            .onTapGesture { player.showPlayer = true }
+            .onTapGesture { player.openPlayer() }
         }
     }
 

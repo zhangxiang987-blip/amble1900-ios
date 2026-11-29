@@ -8,6 +8,7 @@ struct PlayerView: View {
     @Environment(UIState.self) private var ui
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
     @State private var page = 0
     @State private var dragging = false
     @State private var dragValue: Double = 0
@@ -36,8 +37,18 @@ struct PlayerView: View {
                 background
                 if land { landscape(geo.size, geo.safeAreaInsets) } else { portrait(geo.size) }
             }
-            .onAppear { landscapeNow = land }
-            .onChange(of: land) { _, v in landscapeNow = v }
+            .onAppear {
+                landscapeNow = land
+                PlayerService.diag("播放页出现 \(land ? "横屏" : "竖屏") \(Int(geo.size.width))×\(Int(geo.size.height))")
+            }
+            .onChange(of: land) { _, v in
+                landscapeNow = v
+                PlayerService.diag("播放页转为\(v ? "横屏" : "竖屏") \(Int(geo.size.width))×\(Int(geo.size.height))")
+            }
+            .onChange(of: phase) { _, v in
+                let name = v == .active ? "回到前台" : (v == .background ? "进入后台/熄屏" : "非活动")
+                PlayerService.diag("播放页\(name) \(land ? "横屏" : "竖屏") \(Int(geo.size.width))×\(Int(geo.size.height))")
+            }
         }
         .foregroundStyle(Skin.fg(light))
         .tint(Skin.fg(light))
@@ -47,7 +58,10 @@ struct PlayerView: View {
         }
         .overlay(alignment: .top) { ToastView() }
         .onAppear { AppDelegate.allowLandscape(true) }
-        .onDisappear { AppDelegate.allowLandscape(false) }
+        .onDisappear {
+            AppDelegate.allowLandscape(false)
+            PlayerService.diag("播放页关闭")
+        }
     }
 
     // MARK: 背景
@@ -75,7 +89,7 @@ struct PlayerView: View {
                     nowInfo.padding(.horizontal, 28)
                 }
                 .tag(0)
-                LyricsView().tag(1)
+                LyricsView(active: page == 1).tag(1)
                 infoPage.padding(.horizontal, 28).tag(2)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -110,7 +124,7 @@ struct PlayerView: View {
                             if rightW > 0 { p0 = max(-1, min(0, (x - rightX) / rightW)) }
                         }
                         .tag(0)
-                        LyricsView().tag(1)
+                        LyricsView(active: page == 1, landscape: true).tag(1)
                         infoPage.tag(2)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -174,21 +188,10 @@ struct PlayerView: View {
                 Image("ic_skin").resizable().frame(width: 24, height: 24).frame(width: 44, height: 44)
             }
             Menu {
+                // 顺序同鸿蒙版：加入播放列表、频谱样式排最前
                 if let s {
-                    Button { ui.playerSheet = .lyricSearch(s.id) } label: { Label("搜索歌词", systemImage: "text.magnifyingglass") }
-                    Button { player.setShowTrans(!player.library.showTrans) } label: {
-                        Label(player.library.showTrans ? "隐藏歌词翻译" : "显示歌词翻译", systemImage: "character.bubble")
-                    }
                     Button { ui.playerSheet = .addToPlaylist([s.id]) } label: { Label("加入播放列表", systemImage: "text.badge.plus") }
-                    Button { ui.playerSheet = .editInfo([s.id]) } label: { Label("编辑歌曲信息", systemImage: "pencil") }
-                    Button {
-                        let ids = Groups.songsOfAlbum(player.library.songs, s.albumName).map(\.id)
-                        ui.playerSheet = .art(ArtTarget(isArtist: false, artist: s.artist,
-                                                        album: s.album.isEmpty ? s.title : s.album,
-                                                        songIds: s.album.isEmpty ? [s.id] : ids))
-                    } label: { Label("更换封面", systemImage: "photo") }
                 }
-                Button { ui.playerSheet = .effects } label: { Label("音效", image: "ic_eq") }
                 Picker(selection: Binding(get: { player.library.specStyle },
                                           set: { player.setSpectrum(on: true, style: $0) })) {
                     ForEach(0..<Spectrum.styles.count, id: \.self) { i in
@@ -198,6 +201,31 @@ struct PlayerView: View {
                     Label("频谱样式", systemImage: "waveform")
                 }
                 .pickerStyle(.menu)
+                if let s {
+                    Button { ui.playerSheet = .lyricSearch(s.id) } label: { Label("搜索歌词", systemImage: "text.magnifyingglass") }
+                }
+                Picker(selection: Binding(get: { player.library.lyricStyle },
+                                          set: { player.setLyricStyle($0) })) {
+                    ForEach(0..<CrawlLyrics.styleNames.count, id: \.self) { i in
+                        Text(CrawlLyrics.styleNames[i]).tag(i)
+                    }
+                } label: {
+                    Label("歌词样式", systemImage: "text.alignleft")
+                }
+                .pickerStyle(.menu)
+                if let s {
+                    Button { player.setShowTrans(!player.library.showTrans) } label: {
+                        Label(player.library.showTrans ? "隐藏歌词翻译" : "显示歌词翻译", systemImage: "character.bubble")
+                    }
+                    Button { ui.playerSheet = .editInfo([s.id]) } label: { Label("编辑歌曲信息", systemImage: "pencil") }
+                    Button {
+                        let ids = Groups.songsOfAlbum(player.library.songs, s.albumName).map(\.id)
+                        ui.playerSheet = .art(ArtTarget(isArtist: false, artist: s.artist,
+                                                        album: s.album.isEmpty ? s.title : s.album,
+                                                        songIds: s.album.isEmpty ? [s.id] : ids))
+                    } label: { Label("更换封面", systemImage: "photo") }
+                }
+                Button { ui.playerSheet = .effects } label: { Label("音效", image: "ic_eq") }
             } label: {
                 Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44)
             }

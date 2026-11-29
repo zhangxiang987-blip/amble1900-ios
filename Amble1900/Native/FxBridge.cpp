@@ -24,6 +24,10 @@ struct Fx {
     std::vector<float> inter; // 交错立体声临时缓冲
     std::vector<float> scope = std::vector<float>(kScope, 0.0f);
     std::atomic<int64_t> written{0};
+    std::atomic<bool> clearReq{false}; // 换歌：渲染线程下一块开始前清空滤波器 / 限幅器状态
+    // 诊断：自上次读取以来的峰值（处理前 / 处理后）和削波样本数
+    std::atomic<float> peakIn{0}, peakOut{0};
+    std::atomic<int> clips{0};
 };
 
 void Fft(std::vector<double> &r, std::vector<double> &im)
@@ -232,6 +236,9 @@ void amb_fx_process(void *h, float *left, float *right, int frames)
     if (right == nullptr) {
         right = left;
     }
+    if (fx->clearReq.exchange(false)) {
+        fx->dsp.Clear();
+    }
     if (fx->dirty.load()) {
         std::unique_lock<std::mutex> lk(fx->paramMu, std::try_to_lock);
         if (lk.owns_lock()) {
@@ -243,14 +250,23 @@ void amb_fx_process(void *h, float *left, float *right, int frames)
         fx->inter.resize(frames * 2); // 很少发生（系统一般一次只要几百帧）
     }
     float *x = fx->inter.data();
+    float pin = 0;
     for (int i = 0; i < frames; i++) {
         x[2 * i] = left[i];
         x[2 * i + 1] = right[i];
+        pin = std::fmax(pin, std::fmax(std::fabs(left[i]), std::fabs(right[i])));
     }
     fx->dsp.Process(x, frames);
     int64_t w0 = fx->written.load();
     float *sc = fx->scope.data();
+    float pout = 0;
+    int nclip = 0;
     for (int i = 0; i < frames; i++) {
+        float a = std::fmax(std::fabs(x[2 * i]), std::fabs(x[2 * i + 1]));
+        pout = std::fmax(pout, a);
+        if (a >= 0.999f) {
+            nclip++;
+        }
         left[i] = x[2 * i];
         if (right != left) {
             right[i] = x[2 * i + 1];
@@ -258,6 +274,25 @@ void amb_fx_process(void *h, float *left, float *right, int frames)
         sc[(w0 + i) & (kScope - 1)] = (x[2 * i] + x[2 * i + 1]) * 0.5f;
     }
     fx->written += frames;
+    if (pin > fx->peakIn.load()) {
+        fx->peakIn = pin;
+    }
+    if (pout > fx->peakOut.load()) {
+        fx->peakOut = pout;
+    }
+    if (nclip > 0) {
+        fx->clips += nclip;
+    }
+}
+
+void amb_fx_clear(void *h) { static_cast<Fx *>(h)->clearReq = true; }
+
+void amb_fx_diag(void *h, float *peakIn, float *peakOut, int *clips)
+{
+    Fx *fx = static_cast<Fx *>(h);
+    *peakIn = fx->peakIn.exchange(0);
+    *peakOut = fx->peakOut.exchange(0);
+    *clips = fx->clips.exchange(0);
 }
 
 bool amb_fx_wave(void *h, float *dst, int n, int delayFrames)

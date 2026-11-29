@@ -166,6 +166,21 @@ final class AudioEngine {
         amb_fx_set_params(h, fx.eqOn, gains, fx.preamp, fx.loudness, Int32(fx.crossfeed), Int32(fx.width), volDb, gainDb)
     }
 
+    /// 换歌：让音效链在下一块开始前清空滤波器 / 限幅器状态，均衡增益不从上一首渐变（先 apply 新参数再调）
+    func freshFx() {
+        if let h = fxUnit?.handle { amb_fx_clear(h) }
+    }
+
+    /// 诊断：自上次调用以来的峰值（dBFS，处理前 / 处理后）和削波样本数
+    func diag() -> (inDb: Double, outDb: Double, clips: Int)? {
+        guard let h = fxUnit?.handle else { return nil }
+        var a: Float = 0, b: Float = 0
+        var c: Int32 = 0
+        amb_fx_diag(h, &a, &b, &c)
+        let db = { (x: Float) -> Double in x > 0 ? 20 * log10(Double(x)) : -120 }
+        return (db(a), db(b), Int(c))
+    }
+
     // MARK: 频谱
 
     /// 输出延迟（帧）：取样环里刚写的声音要过这么久才从耳机里出来

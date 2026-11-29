@@ -20,6 +20,11 @@ void amb_fx_set_params(void *h, bool eqOn, const double *gains, double preamp, b
                        double volDb, double gainDb);
 /// 渲染线程：两个声道就地处理，同时把结果写进频谱取样环
 void amb_fx_process(void *h, float *left, float *right, int frames);
+/// 换歌时调用（任意线程）：渲染线程在下一块开始前清空 EQ / 响度补偿 / 交叉馈送 / 限幅器状态，
+/// 均衡增益也不再从上一首渐变过来，第一块就用新歌的值
+void amb_fx_clear(void *h);
+/// 诊断：取出并清零自上次调用以来的峰值（处理前 / 处理后，线性）和削波样本数（|x| ≥ 0.999）
+void amb_fx_diag(void *h, float *peakIn, float *peakOut, int *clips);
 
 // ---- 频谱 / 波形 ----
 /// 取「delayFrames 帧之前」写出的 2048 个样本做 FFT，40 Hz~16 kHz 按对数分 n 段（dB），rmsDb 是整体音量。没数据返回 false

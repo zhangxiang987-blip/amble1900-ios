@@ -18,6 +18,7 @@ private struct LibraryData: Codable {
     var fx = FxSettings()
     var specOn = false
     var specStyle = 6
+    var lyricStyle = 0
     var artistTried: [String] = []
     var skinMode = "auto"
     var tagFix = 0
@@ -39,6 +40,7 @@ private struct LibraryData: Codable {
         fx = try c.decodeIfPresent(FxSettings.self, forKey: .fx) ?? FxSettings()
         specOn = try c.decodeIfPresent(Bool.self, forKey: .specOn) ?? false
         specStyle = try c.decodeIfPresent(Int.self, forKey: .specStyle) ?? 6
+        lyricStyle = try c.decodeIfPresent(Int.self, forKey: .lyricStyle) ?? 0
         artistTried = try c.decodeIfPresent([String].self, forKey: .artistTried) ?? []
         skinMode = try c.decodeIfPresent(String.self, forKey: .skinMode) ?? "auto"
         tagFix = try c.decodeIfPresent(Int.self, forKey: .tagFix) ?? 0
@@ -92,6 +94,7 @@ final class LibraryStore {
     var fx = FxSettings()
     var specOn = false   // 播放页那一行显示频谱（否则显示歌词）
     var specStyle = 6    // 默认「光带·冰蓝」（电脑版的设置）
+    var lyricStyle = 0   // 歌词样式：0 普通滚动 1 星球大战字幕
     var skinMode = "auto" // 皮肤：auto 跟随系统 / vinyl 黑胶 / silver 银白
     var artistVer = 0    // 歌手照片有变化时加 1，列表跟着刷新
 
@@ -126,6 +129,7 @@ final class LibraryStore {
         fx = d.fx
         specOn = d.specOn
         specStyle = max(0, min(6, d.specStyle))
+        lyricStyle = max(0, min(1, d.lyricStyle))
         artistTried = d.artistTried
         tagFix = d.tagFix
         skinMode = ["auto", "vinyl", "silver"].contains(d.skinMode) ? d.skinMode : "auto"
@@ -146,6 +150,7 @@ final class LibraryStore {
         d.fx = fx
         d.specOn = specOn
         d.specStyle = specStyle
+        d.lyricStyle = lyricStyle
         d.artistTried = artistTried
         d.skinMode = skinMode
         d.tagFix = tagFix

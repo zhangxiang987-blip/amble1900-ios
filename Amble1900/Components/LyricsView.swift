@@ -6,10 +6,15 @@ struct LyricsView: View {
     @Environment(UIState.self) private var ui
     @Environment(\.colorScheme) private var scheme
     private var light: Bool { scheme == .light }
+    /// 歌词页正在显示（星战字幕只在这时逐帧刷新）
+    var active = true
+    var landscape = false
 
     var body: some View {
         let lines = player.lyrics
-        if lines.isEmpty {
+        if !lines.isEmpty && player.library.lyricStyle == 1 {
+            CrawlLyrics(lines: lines, active: active, landscape: landscape)
+        } else if lines.isEmpty {
             VStack(spacing: 14) {
                 Text("暂无歌词").foregroundStyle(Skin.fg2(light))
                 if let s = player.current {

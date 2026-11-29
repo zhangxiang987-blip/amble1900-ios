@@ -17,9 +17,9 @@ enum AudioConvert {
     }
 
     /// 转换失败的原因写进文稿里的「amble1900 导入日志.txt」（电脑上用文件共享能看到）
-    static func log(_ line: String) {
+    static func log(_ line: String, file: String = "amble1900 导入日志.txt") {
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let url = docs.appendingPathComponent("amble1900 导入日志.txt")
+        let url = docs.appendingPathComponent(file)
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         let text = "\(f.string(from: Date()))  \(line)\n"
